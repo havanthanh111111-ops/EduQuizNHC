@@ -89,6 +89,24 @@ export default function QuizList({
     const activeFolderId = propActiveFolderId !== undefined ? propActiveFolderId : localActiveFolderId;
     const setActiveFolderId = propSetActiveFolderId || setLocalActiveFolderId;
 
+    const [quizDisplayMode, setQuizDisplayMode] = useState<'card' | 'list'>(() => {
+        try {
+            const saved = localStorage.getItem('eduquiz_quiz_display_mode');
+            return saved === 'list' ? 'list' : 'card';
+        } catch {
+            return 'card';
+        }
+    });
+
+    const handleChangeQuizDisplayMode = (mode: 'card' | 'list') => {
+        setQuizDisplayMode(mode);
+        try {
+            localStorage.setItem('eduquiz_quiz_display_mode', mode);
+        } catch {
+            // ignore storage errors
+        }
+    };
+
     const [selectedQuizIds, setSelectedQuizIds] = useState<string[]>([]);
 
     // Folder Modals state
@@ -1000,9 +1018,9 @@ export default function QuizList({
                         </div>
                     )}
 
-                    {/* Select All Bar */}
+                    {/* Select All & Display Mode Bar */}
                     {filtered.length > 0 && (
-                        <div className="flex justify-between items-center px-2">
+                        <div className="flex flex-wrap justify-between items-center gap-3 px-2">
                             <button
                                 onClick={handleSelectAllVisible}
                                 className="flex items-center gap-2 text-[10px] font-black uppercase text-slate-500 hover:text-slate-900 transition-colors cursor-pointer"
@@ -1014,9 +1032,42 @@ export default function QuizList({
                                 )}
                                 <span>Chọn tất cả {visibleQuizzes.length} đề trên trang</span>
                             </button>
-                            <span className="text-[10px] font-bold text-slate-400 uppercase">
-                                Hiển thị {visibleQuizzes.length} / {filtered.length} đề thi
-                            </span>
+
+                            <div className="flex items-center gap-3">
+                                <span className="text-[10px] font-bold text-slate-400 uppercase">
+                                    Hiển thị {visibleQuizzes.length} / {filtered.length} đề thi
+                                </span>
+
+                                {/* Chuyển đổi hiển thị: Card đề <-> List menu */}
+                                <div className="flex items-center bg-slate-100 p-1 rounded-xl border border-slate-200">
+                                    <button
+                                        type="button"
+                                        onClick={() => handleChangeQuizDisplayMode('card')}
+                                        className={`flex items-center gap-1 px-2.5 py-1 rounded-lg text-[10px] font-black uppercase transition-all cursor-pointer ${
+                                            quizDisplayMode === 'card'
+                                                ? 'bg-white text-blue-600 shadow-xs'
+                                                : 'text-slate-500 hover:text-slate-800'
+                                        }`}
+                                        title="Hiển thị dạng Card đề"
+                                    >
+                                        <LayoutGrid size={13} />
+                                        <span>Card đề</span>
+                                    </button>
+                                    <button
+                                        type="button"
+                                        onClick={() => handleChangeQuizDisplayMode('list')}
+                                        className={`flex items-center gap-1 px-2.5 py-1 rounded-lg text-[10px] font-black uppercase transition-all cursor-pointer ${
+                                            quizDisplayMode === 'list'
+                                                ? 'bg-white text-blue-600 shadow-xs'
+                                                : 'text-slate-500 hover:text-slate-800'
+                                        }`}
+                                        title="Hiển thị dạng List menu"
+                                    >
+                                        <List size={13} />
+                                        <span>List menu</span>
+                                    </button>
+                                </div>
+                            </div>
                         </div>
                     )}
 
@@ -1030,6 +1081,275 @@ export default function QuizList({
                             <p className="text-xs text-slate-400 mt-1 max-w-sm mx-auto">
                                 Bạn có thể tạo đề thi mới hoặc dùng tính năng chuyển thư mục để đưa đề vào đây.
                             </p>
+                        </div>
+                    ) : quizDisplayMode === 'list' ? (
+                        <div className="bg-white rounded-[1.75rem] border border-slate-200/90 shadow-sm overflow-hidden divide-y divide-slate-100">
+                            {visibleQuizzes.map((q, idx) => {
+                                const isSelected = selectedQuizIds.includes(q.id);
+                                const state = getQuizState(q);
+
+                                let rowBg = 'bg-white hover:bg-slate-50/90';
+                                if (!q.isPublished) {
+                                    rowBg = 'bg-slate-50/70 hover:bg-slate-100/70 opacity-90';
+                                } else if (state.isExpired) {
+                                    rowBg = 'bg-amber-50/20 hover:bg-amber-50/40';
+                                } else if (q.isUnlisted) {
+                                    rowBg = 'bg-indigo-50/20 hover:bg-indigo-50/40';
+                                }
+
+                                const fallbackResultCount = results.length > 0
+                                    ? results.filter(r => r.quizId === q.id).length
+                                    : (q.attemptCount || 0);
+                                const submissionCount = submissionCounts[q.id] !== undefined
+                                    ? submissionCounts[q.id]
+                                    : fallbackResultCount;
+
+                                return (
+                                    <div
+                                        key={q.id}
+                                        className={`px-4 py-3 transition-colors flex flex-col xl:flex-row xl:items-center justify-between gap-3 group relative ${rowBg} ${
+                                            isSelected ? 'bg-indigo-50/60 ring-1 ring-inset ring-indigo-500/40' : ''
+                                        }`}
+                                    >
+                                        {/* Cột trái: Checkbox, STT, Khối, Niên khóa, Tên đề & Nhãn */}
+                                        <div className="flex items-start sm:items-center gap-3 min-w-0 flex-1">
+                                            <button
+                                                onClick={(e) => toggleSelectQuiz(q.id, e)}
+                                                className={`w-5 h-5 rounded-md border flex items-center justify-center shrink-0 mt-0.5 sm:mt-0 transition-all cursor-pointer ${
+                                                    isSelected
+                                                        ? 'bg-indigo-600 border-indigo-600 text-white shadow-xs'
+                                                        : 'border-slate-300 bg-white hover:border-slate-400'
+                                                }`}
+                                                title="Chọn đề"
+                                            >
+                                                {isSelected && <Check size={12} strokeWidth={3} />}
+                                            </button>
+
+                                            <span className="text-[10px] font-black text-slate-400 w-5 text-center shrink-0 hidden sm:inline-block">
+                                                {idx + 1}
+                                            </span>
+
+                                            <div className="min-w-0 flex-1 space-y-1">
+                                                <div className="flex flex-wrap items-center gap-1.5">
+                                                    <span className={`px-2 py-0.5 rounded-md text-[8px] font-black uppercase tracking-tight shrink-0 ${
+                                                        q.isPublished
+                                                            ? (state.isExpired ? 'bg-amber-600 text-white' : (q.isUnlisted ? 'bg-indigo-600 text-white' : 'bg-blue-50 text-blue-700 border border-blue-100'))
+                                                            : 'bg-slate-200 text-slate-600'
+                                                    }`}>
+                                                        K{q.grade}
+                                                    </span>
+
+                                                    <div className="relative inline-flex items-center shrink-0">
+                                                        <select
+                                                            value={q.academicYear || currentAcademicYear}
+                                                            disabled={isUpdatingYear === q.id}
+                                                            onClick={(e) => e.stopPropagation()}
+                                                            onChange={(e) => handleUpdateYearForQuiz(q.id, e.target.value, e)}
+                                                            className={`px-2 py-0.5 pr-3.5 rounded-md text-[8px] font-black uppercase cursor-pointer border tracking-tight outline-none transition-all appearance-none ${
+                                                                q.academicYear === currentAcademicYear
+                                                                    ? 'bg-amber-100/90 text-amber-950 border-amber-300 hover:bg-amber-200'
+                                                                    : 'bg-slate-100 text-slate-700 border-slate-200 hover:bg-slate-200'
+                                                            }`}
+                                                            title="Đổi niên khóa"
+                                                        >
+                                                            <option value="2026-2027">2026-2027</option>
+                                                            <option value="2025-2026">2025-2026</option>
+                                                            <option value="2024-2025">2024-2025</option>
+                                                            <option value="2027-2028">2027-2028</option>
+                                                            <option value="2028-2029">2028-2029</option>
+                                                            {availableYears.filter(y => !['2026-2027', '2025-2026', '2024-2025', '2027-2028', '2028-2029'].includes(y)).map(yr => (
+                                                                <option key={yr} value={yr}>{yr}</option>
+                                                            ))}
+                                                        </select>
+                                                        <ChevronDown size={7} className="absolute right-1 text-slate-500 pointer-events-none" />
+                                                    </div>
+
+                                                    <h4
+                                                        onClick={() => onPreview(q)}
+                                                        className="font-black text-slate-800 text-xs sm:text-sm uppercase group-hover:text-blue-600 transition-colors cursor-pointer truncate max-w-full sm:max-w-[380px] lg:max-w-[460px]"
+                                                        title={`${q.title} (Nhấp để xem trước)`}
+                                                    >
+                                                        {q.title}
+                                                    </h4>
+                                                </div>
+
+                                                <div className="flex flex-wrap items-center gap-1.5">
+                                                    {q.folderName && (
+                                                        <span className="px-1.5 py-0.5 bg-amber-50 border border-amber-200 text-amber-800 rounded text-[7.5px] font-black uppercase flex items-center gap-1">
+                                                            <Folder size={9} className="text-amber-600" />
+                                                            {q.folderName}
+                                                        </span>
+                                                    )}
+
+                                                    {q.targetType === 'classes' && q.assignedClassIds && q.assignedClassIds.length > 0 ? (
+                                                        <button
+                                                            onClick={(e) => openQuickAssignSingle(q, e)}
+                                                            className="px-1.5 py-0.5 bg-indigo-50 hover:bg-indigo-100 border border-indigo-200 text-indigo-700 rounded text-[7.5px] font-black uppercase flex items-center gap-1 transition-colors cursor-pointer"
+                                                            title="Nhấp để đổi phòng/lớp"
+                                                        >
+                                                            <GraduationCap size={9} className="text-indigo-600"/>
+                                                            {(() => {
+                                                                const assignedNames = q.assignedClassIds.map(id => {
+                                                                    const found = classes?.find(c => c.id === id);
+                                                                    return found ? `${found.name}` : id;
+                                                                });
+                                                                if (assignedNames.length === 1) return `Lớp ${assignedNames[0]}`;
+                                                                return `${assignedNames.length} Phòng`;
+                                                            })()}
+                                                        </button>
+                                                    ) : (
+                                                        <button
+                                                            onClick={(e) => openQuickAssignSingle(q, e)}
+                                                            className="px-1.5 py-0.5 bg-slate-100 hover:bg-slate-200 border border-slate-200 text-slate-600 rounded text-[7.5px] font-black uppercase flex items-center gap-1 transition-colors cursor-pointer"
+                                                            title="Gán cho lớp cụ thể"
+                                                        >
+                                                            <Globe size={9} className="text-slate-400"/>
+                                                            Toàn khối
+                                                        </button>
+                                                    )}
+
+                                                    <span className={`px-1.5 py-0.5 rounded text-[7.5px] font-black uppercase ${
+                                                        q.type === 'practice'
+                                                            ? 'bg-emerald-50 text-emerald-700 border border-emerald-200'
+                                                            : 'bg-blue-50 text-blue-700 border border-blue-200'
+                                                    }`}>
+                                                        {q.type === 'practice' ? 'Luyện tập' : 'Bài thi'}
+                                                    </span>
+
+                                                    {!q.isPublished && (
+                                                        <span className="px-1.5 py-0.5 bg-slate-200 text-slate-700 rounded text-[7.5px] font-black uppercase">
+                                                            Bản nháp
+                                                        </span>
+                                                    )}
+
+                                                    {state.isExpired && q.isPublished && (
+                                                        <span className="px-1.5 py-0.5 bg-amber-500 text-white rounded text-[7.5px] font-black uppercase">
+                                                            Hết hạn
+                                                        </span>
+                                                    )}
+
+                                                    {onToggleAllowReview && (
+                                                        <button
+                                                            onClick={(e) => {
+                                                                e.stopPropagation();
+                                                                onToggleAllowReview(q.id, q.allowReview ?? true);
+                                                            }}
+                                                            className={`px-1.5 py-0.5 rounded text-[7.5px] font-black uppercase flex items-center gap-1 transition-all border cursor-pointer ${
+                                                                (q.allowReview ?? true)
+                                                                    ? 'bg-emerald-50 text-emerald-700 border-emerald-200 hover:bg-emerald-100'
+                                                                    : 'bg-rose-50 text-rose-700 border-rose-200 hover:bg-rose-100'
+                                                            }`}
+                                                            title={(q.allowReview ?? true) ? "Học sinh ĐƯỢC xem đáp án. Bấm để KHÓA đáp án" : "Đang KHÓA đáp án. Bấm để MỞ cho học sinh xem"}
+                                                        >
+                                                            {(q.allowReview ?? true) ? <Eye size={9} className="text-emerald-600" /> : <EyeOff size={9} className="text-rose-600" />}
+                                                            {(q.allowReview ?? true) ? 'Mở đáp án' : 'Khóa đáp án'}
+                                                        </button>
+                                                    )}
+                                                </div>
+                                            </div>
+                                        </div>
+
+                                        {/* Cột phải: Thông số nhanh & Các nút thao tác */}
+                                        <div className="flex flex-wrap items-center justify-between xl:justify-end gap-3 shrink-0 pl-8 sm:pl-0">
+                                            <div className="flex items-center gap-3 text-[10px] font-bold text-slate-500">
+                                                <span className="flex items-center gap-1">
+                                                    <FileText size={11} className="text-slate-400"/>
+                                                    {q.questionCount || (q.questions ? q.questions.length : 0)} câu
+                                                </span>
+                                                <span className="flex items-center gap-1">
+                                                    <Clock size={11} className="text-slate-400"/>
+                                                    {q.durationMinutes}p
+                                                </span>
+                                                <span className="flex items-center gap-1 text-blue-600 font-black">
+                                                    <Users size={11}/>
+                                                    {submissionCount} bài
+                                                </span>
+                                            </div>
+
+                                            <div className="flex items-center gap-1 flex-wrap">
+                                                <button
+                                                    onClick={() => onPreview(q)}
+                                                    className="px-2.5 py-1.5 bg-slate-100 hover:bg-blue-600 hover:text-white text-slate-700 rounded-lg text-[9px] font-black uppercase flex items-center gap-1 transition-all cursor-pointer"
+                                                    title="Xem trước đề thi"
+                                                >
+                                                    <Eye size={11} />
+                                                    <span>Xem</span>
+                                                </button>
+                                                {onOpenReviewBoard && (
+                                                    <button
+                                                        onClick={() => onOpenReviewBoard(q.id)}
+                                                        className="px-2.5 py-1.5 bg-amber-500 hover:bg-amber-600 text-white rounded-lg text-[9px] font-black uppercase flex items-center gap-1 transition-all cursor-pointer shadow-2xs"
+                                                        title="Mở Không gian Sửa bài trực tiếp trên bảng cho học sinh"
+                                                    >
+                                                        <Pencil size={10} />
+                                                        <span>Sửa Bảng</span>
+                                                    </button>
+                                                )}
+                                                <button
+                                                    onClick={(e) => handleOpenZaloNotice(q, e)}
+                                                    className="px-2.5 py-1.5 bg-sky-50 hover:bg-sky-600 text-sky-700 hover:text-white border border-sky-200 rounded-lg text-[9px] font-black uppercase flex items-center gap-1 transition-all cursor-pointer"
+                                                    title="Copy thông báo Zalo"
+                                                >
+                                                    <Send size={10} />
+                                                    <span>Zalo</span>
+                                                </button>
+                                                <button
+                                                    onClick={(e) => handleRenameQuiz(q, e)}
+                                                    disabled={renamingQuizId === q.id}
+                                                    className="p-1.5 bg-amber-50 text-amber-700 hover:bg-amber-600 hover:text-white rounded-lg border border-amber-200 transition-colors cursor-pointer"
+                                                    title="Đổi tên file đề thi"
+                                                >
+                                                    {renamingQuizId === q.id ? <Loader2 size={12} className="animate-spin" /> : <FileEdit size={12}/>}
+                                                </button>
+                                                <button
+                                                    onClick={(e) => openMoveModalSingle(q, e)}
+                                                    className="p-1.5 bg-amber-50 text-amber-700 hover:bg-amber-500 hover:text-white rounded-lg border border-amber-200 transition-colors cursor-pointer"
+                                                    title="Chuyển vào Thư mục khác"
+                                                >
+                                                    <FolderInput size={12}/>
+                                                </button>
+                                                {q.isUnlisted && (
+                                                    <button
+                                                        onClick={() => copyQuizLink(q.id)}
+                                                        className="p-1.5 bg-indigo-50 text-indigo-700 border border-indigo-200 rounded-lg hover:bg-indigo-600 hover:text-white transition-colors cursor-pointer"
+                                                        title="Copy Link Riêng Tư"
+                                                    >
+                                                        <LinkIcon size={12}/>
+                                                    </button>
+                                                )}
+                                                <button
+                                                    onClick={(e) => handleExportSingleQuiz(q, e)}
+                                                    disabled={exportingQuizId === q.id}
+                                                    className="p-1.5 bg-slate-100 hover:bg-amber-500 hover:text-white text-slate-600 rounded-lg transition-all disabled:opacity-50 cursor-pointer"
+                                                    title="Xuất file JSON đề thi"
+                                                >
+                                                    {exportingQuizId === q.id ? <Loader2 size={12} className="animate-spin" /> : <FileCode size={12} />}
+                                                </button>
+                                                <button
+                                                    onClick={() => onEdit(q)}
+                                                    className="p-1.5 bg-slate-50 text-slate-600 hover:bg-blue-600 hover:text-white rounded-lg border border-slate-200 transition-colors cursor-pointer"
+                                                    title="Sửa đề thi"
+                                                >
+                                                    <Edit size={12}/>
+                                                </button>
+                                                <button
+                                                    onClick={() => onDelete(q.id)}
+                                                    className="p-1.5 bg-red-50 text-red-500 hover:bg-red-600 hover:text-white rounded-lg border border-red-100 transition-colors cursor-pointer"
+                                                    title="Xóa đề thi"
+                                                >
+                                                    <Trash2 size={12}/>
+                                                </button>
+                                            </div>
+                                        </div>
+
+                                        {zaloCopiedToastId === q.id && (
+                                            <div className="absolute top-2 right-3 z-20 bg-emerald-600 text-white text-[9px] font-black px-2.5 py-1 rounded-full shadow-lg flex items-center gap-1">
+                                                <Check size={10} strokeWidth={3} /> Đã copy Zalo!
+                                            </div>
+                                        )}
+                                    </div>
+                                );
+                            })}
                         </div>
                     ) : (
                         <div className="grid grid-cols-1 md:grid-cols-2 lg:grid-cols-3 xl:grid-cols-3 gap-5">
