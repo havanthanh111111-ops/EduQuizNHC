@@ -9,6 +9,15 @@ interface LatexTextProps {
   className?: string;
 }
 
+const sanitizeKatexFormula = (formula: string): string => {
+  // KaTeX không hỗ trợ gắn ^ hoặc _ trực tiếp sau lệnh khoảng trắng (\,, \;, \:, \!, \ , \quad, \hspace{...})
+  // Chèn nhóm rỗng {} trước ^ hoặc _ để hiển thị đúng chuẩn như LaTeX/MathJax (VD: 0\,^\circ\text{C} -> 0\,{}^\circ\text{C})
+  return formula.replace(
+    /(\\\\|\\(?:quad|qquad|enspace|thinspace|medspace|thickspace|[,;:! ]|hspace\{[^}]*\}))\s*([_^])/g,
+    (match, token, supSub) => (token === '\\\\' ? match : `${token}{}${supSub}`)
+  );
+};
+
 export default function LatexText({ text, className = '' }: LatexTextProps) {
   const [zoomImg, setZoomImg] = useState<string | null>(null);
 
@@ -47,7 +56,7 @@ export default function LatexText({ text, className = '' }: LatexTextProps) {
 
       // 2. Xử lý Display Math: $$...$$
       if (part.startsWith('$$') && part.endsWith('$$') && part.length > 4) {
-        const formula = part.slice(2, -2).trim();
+        const formula = sanitizeKatexFormula(part.slice(2, -2).trim());
         try {
           const k = typeof katex !== 'undefined' ? katex : (typeof window !== 'undefined' ? (window as any).katex : null);
           if (k) {
@@ -71,7 +80,7 @@ export default function LatexText({ text, className = '' }: LatexTextProps) {
 
       // 3. Xử lý Inline Math: $...$
       if (part.startsWith('$') && part.endsWith('$') && part.length > 2) {
-        const formula = part.slice(1, -1).trim();
+        const formula = sanitizeKatexFormula(part.slice(1, -1).trim());
         try {
           const k = typeof katex !== 'undefined' ? katex : (typeof window !== 'undefined' ? (window as any).katex : null);
           if (k) {
@@ -93,10 +102,15 @@ export default function LatexText({ text, className = '' }: LatexTextProps) {
         }
       }
 
-      // 4. Văn bản thường: giữ nguyên ngắt dòng và thụt lề
+      // 4. Văn bản thường: giữ nguyên ngắt dòng (\n và <br>) và thụt lề
+      const formattedPart = part
+        .replace(/<br\s*\/?>\r?\n/gi, '\n')
+        .replace(/\r?\n<br\s*\/?>/gi, '\n')
+        .replace(/<br\s*\/?>/gi, '\n');
+
       return (
         <span key={index} className="whitespace-pre-wrap">
-          {part}
+          {formattedPart}
         </span>
       );
     });
