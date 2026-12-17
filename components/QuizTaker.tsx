@@ -1,4 +1,3 @@
-
 import React, { useState, useEffect, useMemo, useRef } from 'react';
 import { Quiz, User, Result, Question, ExamSession } from '../types';
 import { saveResult, addPointsToUser, saveExamSession, deleteExamSession, verifyResultExists } from '../services/storage';
@@ -91,13 +90,21 @@ export default function QuizTaker({ quiz, student, onExit }: QuizTakerProps) {
         return addMinutes(studentStartTime, quiz.durationMinutes);
     }, [quiz, studentStartTime]);
 
+    const maxDurationSeconds = Math.max(60, (quiz.durationMinutes || 45) * 60);
+
     const calculateTimeLeft = () => {
         const diff = differenceInSeconds(deadline, new Date());
         return diff > 0 ? diff : 0;
     };
 
+    const calculateTimeSpent = () => {
+        const diff = differenceInSeconds(new Date(), studentStartTime);
+        if (diff <= 0) return 0;
+        return Math.min(diff, maxDurationSeconds);
+    };
+
     const [timeLeft, setTimeLeft] = useState(calculateTimeLeft());
-    const [spent, setSpent] = useState(0); 
+    const [spent, setSpent] = useState<number>(() => calculateTimeSpent()); 
     const [currentAnswers, setCurrentAnswers] = useState<Record<string, any>>(getInitialAnswers);
     const [violations, setViolations] = useState(0);
     const [showWarning, setShowWarning] = useState(false);
@@ -165,14 +172,14 @@ export default function QuizTaker({ quiz, student, onExit }: QuizTakerProps) {
         const timer = setInterval(() => {
             const remaining = calculateTimeLeft();
             setTimeLeft(remaining);
-            setSpent(s => s + 1);
+            setSpent(calculateTimeSpent());
             if (remaining <= 0 && !isSubmitting) {
                 clearInterval(timer);
                 handleTimeUp();
             }
         }, 1000);
         return () => clearInterval(timer);
-    }, [deadline, submitStatus]);
+    }, [deadline, studentStartTime, maxDurationSeconds, submitStatus]);
 
     useEffect(() => {
         if (!quiz.isMonitored || isSubmitting || submitStatus === 'done') return;
@@ -212,7 +219,10 @@ export default function QuizTaker({ quiz, student, onExit }: QuizTakerProps) {
         setErrorMessage('');
         
         const finalAnswers = { ...currentAnswersRef.current };
-        const finalSpent = spentRef.current;
+        const finalSpent = Math.min(
+            maxDurationSeconds,
+            Math.max(1, calculateTimeSpent(), spentRef.current)
+        );
         const finalViolations = violationsRef.current;
         
         let score = 0;
