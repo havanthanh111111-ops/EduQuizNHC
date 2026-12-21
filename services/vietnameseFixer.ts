@@ -214,17 +214,22 @@
             return `$${fixedInner}$`;
         });
 
-        // 3. Tự động bọc $...$ cho các lệnh LaTeX chưa có bao bọc $
-        const parts = res.split(/(\${1,2}[^$]+\${1,2})/g);
+        // 3. Tự động bọc $...$ cho các lệnh LaTeX chưa có bao bọc $ (giữ nguyên URL ảnh, thẻ <img> và token ảnh DOCX)
+        const parts = res.split(/(\${1,2}[^$]+\${1,2}|\[\[DOCX_IMG_\d+\]\]|!\[[^\]]*\]\([^)]+\)|<img\b[^>]*>)/gi);
         const processed = parts.map(part => {
-            if (part.startsWith('$')) {
-                return part; // Đã là khối LaTeX
+            if (
+                part.startsWith('$') ||
+                part.startsWith('[[DOCX_IMG_') ||
+                part.startsWith('![') ||
+                /^<img\b/i.test(part)
+            ) {
+                return part; // Đã là khối LaTeX hoặc thẻ ảnh / token ảnh
             }
             
             let chunk = part;
             
             // Nhận diện các lệnh LaTeX phổ biến (bắt đầu bằng \) - không dùng Lookbehind để tương thích 100% iOS Safari / iPhone
-            const latexPattern = /(^|[^\\])(\\(?:frac\{[^{}]*\}\{[^{}]*\}|sqrt(?:\[[^{}]*\])?\{[^{}]*\}|vec\{[^{}]*\}|text\{[^{}]*\}|mathrm\{[^{}]*\}|mathbf\{[^{}]*\}|hat\{[^{}]*\}|bar\{[^{}]*\}|dot\{[^{}]*\}|ddot\{[^{}]*\}|left[([{|.]|right[)\]}|.]|alpha|beta|gamma|delta|Delta|epsilon|varepsilon|zeta|eta|theta|vartheta|iota|kappa|lambda|Lambda|mu|nu|xi|Xi|pi|Pi|rho|sigma|Sigma|tau|upsilon|phi|Phi|chi|psi|Psi|omega|Omega|infty|approx|le|ge|neq|equiv|sim|times|div|cdot|pm|mp|circ|degree|rightarrow|to|parallel|perp|angle|sum|int|lim)(?:[a-zA-Z0-9_{}^=+\-*/(),.\s]*))/g;
+            const latexPattern = /(^|[^\\])(\\(?:frac\{[^{}]*\}\{[^{}]*\}|sqrt(?:\[[^{}]*\])?\{[^{}]*\}|vec\{[^{}]*\}|text\{[^{}]*\}|mathrm\{[^{}]*\}|mathbf\{[^{}]*\}|hat\{[^{}]*\}|bar\{[^{}]*\}|dot\{[^{}]*\}|ddot\{[^{}]*\}|left[([{|.]|right[)\]}|.]|alpha|beta|gamma|delta|Delta|epsilon|varepsilon|zeta|eta|theta|vartheta|iota|kappa|lambda|Lambda|mu|nu|xi|Xi|pi|Pi|rho|sigma|Sigma|tau|upsilon|phi|Phi|chi|psi|Psi|omega|Omega|infty|approx|le|ge|neq|equiv|sim|times|div|cdot|pm|mp|circ|degree|rightarrow|to|parallel|perp|angle|sum|int|lim)(?:[a-zA-Z0-9_{}^=+\-*/(),. \t]*))/g;
 
             chunk = chunk.replace(latexPattern, (_m, prefix, cmd) => {
                 const trimmed = (cmd || '').trim();
