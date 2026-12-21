@@ -10,7 +10,7 @@ import {
   Radio, Tv, BarChart2, Clock, Users, Zap, Play, Square as SquareIcon, Calendar
 } from 'lucide-react';
 import LatexText from '../LatexText';
-import { parseQuestionsFromPDF, parseQuestionsFromText, generateSolutionForQuestionWithAI, safeJsonParse } from '../../services/gemini';
+import { parseQuestionsFromPDF, parseQuestionsFromText, generateSolutionForQuestionWithAI, safeJsonParse, stripUnresolvedDocxTokens } from '../../services/gemini';
 import { extractDocxWithImages, attachDocxImagesToQuestions } from '../../services/docxExtractor';
 import { getQuizById } from '../../services/storage';
 import { 
@@ -964,6 +964,8 @@ export default function QuestionReviewBoard({
           if (docxRes.images.length > 0 && parsedQs.length > 0) {
             const imgRes = await attachDocxImagesToQuestions(parsedQs, docxRes.text, docxRes.images);
             parsedQs = imgRes.questions;
+          } else if (parsedQs.length > 0) {
+            parsedQs = stripUnresolvedDocxTokens(parsedQs);
           }
           if (parsedQs && parsedQs.length > 0) {
             setQuestions(parsedQs);
