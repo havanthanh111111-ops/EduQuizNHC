@@ -2285,10 +2285,19 @@ export const uploadToImgbb = async (file: File | Blob, apiKey?: string): Promise
  */
 export const uploadToSupabaseStorage = async (file: File | Blob): Promise<string> => {
     if (!supabase) throw new Error("Mất kết nối Supabase");
-    const fileExt = (file instanceof File && file.name ? file.name.split('.').pop() : 'png') || 'png';
+    const mimeToExt: Record<string, string> = {
+        'image/jpeg': 'jpg',
+        'image/jpg': 'jpg',
+        'image/png': 'png',
+        'image/webp': 'webp',
+        'image/gif': 'gif',
+    };
+    const fileType = ((file as any).type || '').toLowerCase();
+    const rawExt = file instanceof File && file.name ? file.name.split('.').pop()?.toLowerCase() : '';
+    const fileExt = mimeToExt[fileType] || rawExt || 'png';
     const fileName = `${uuidv4()}.${fileExt}`;
     const { error: uploadError } = await supabase.storage.from('quiz-images').upload(fileName, file, {
-        contentType: (file as any).type || 'image/png',
+        contentType: fileType || 'image/png',
         upsert: true
     });
 
@@ -2330,6 +2339,9 @@ export const compressImageForUpload = async (
             return toFallback();
         }
 
+        const inputType = ((file as any).type || '').toLowerCase();
+        const mustRasterize = inputType === 'image/svg+xml' || inputType === 'image/bmp';
+
         const objectUrl = URL.createObjectURL(file);
         const img = new Image();
         img.onload = () => {
@@ -2353,10 +2365,10 @@ export const compressImageForUpload = async (
                 ctx.fillRect(0, 0, width, height);
                 ctx.drawImage(img, 0, 0, width, height);
 
-                const mimeType = 'image/jpeg';
+                const mimeType = mustRasterize ? 'image/png' : 'image/jpeg';
                 const dataUrl = canvas.toDataURL(mimeType, quality);
                 canvas.toBlob((blob) => {
-                    if (blob && blob.size < file.size) {
+                    if (blob && (mustRasterize || blob.size < file.size)) {
                         resolve({ blob, dataUrl });
                     } else {
                         const reader = new FileReader();
