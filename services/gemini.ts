@@ -349,6 +349,105 @@ const normalizeHtmlBreaks = (raw: string): string => {
         .replace(/<br\s*\/?>/gi, '\n');
 };
 
+/**
+ * Chuẩn hóa & kiểm tra tính hợp lệ của chuỗi imageUrl:
+ * - Chấp nhận URL http(s)://, đường dẫn nội bộ /assets/..., thẻ [[DOCX_IMG_N]], hoặc DataURL base64 hợp lệ
+ * - Tự động bổ sung prefix data:image/...;base64, nếu nhận được chuỗi raw base64 từ JSON import
+ * - Loại bỏ chuỗi rác/placeholder do AI bịa ra ("Hình 1", "image1.png", "...", example.com, base64 cắt cụt)
+ */
+export const sanitizeImageUrl = (raw: any): string | undefined => {
+    if (typeof raw !== 'string') return undefined;
+    let val = raw.trim();
+    if (!val) return undefined;
+
+    // Trích xuất URL nếu bị bọc trong Markdown ![...](url) hoặc thẻ <img src="url">
+    const mdMatch = val.match(/^!\[[^\]]*\]\(([^)]+)\)$/);
+    if (mdMatch && mdMatch[1]) {
+        val = mdMatch[1].trim();
+    } else {
+        const htmlMatch = val.match(/^<img[^>]+src=["']([^"']+)["']/i);
+        if (htmlMatch && htmlMatch[1]) {
+            val = htmlMatch[1].trim();
+        }
+    }
+
+    const lower = val.toLowerCase();
+    if (
+        lower === 'null' ||
+        lower === 'undefined' ||
+        lower === 'none' ||
+        lower === 'n/a' ||
+        lower === 'không có' ||
+        lower === 'khong co' ||
+        val.includes('...')
+    ) {
+        return undefined;
+    }
+
+    // Chuẩn hóa token DOCX bị AI biến dạng nhẹ ([DOCX_IMG_1], DOCX_IMG_1...)
+    const tokenMatch = val.match(/^\[{0,2}\s*DOCX[_\s-]IMG[_\s-]*0*(\d+)\s*\]{0,2}$/i);
+    if (tokenMatch) {
+        return `[[DOCX_IMG_${parseInt(tokenMatch[1], 10)}]]`;
+    }
+
+    // Chấp nhận URL web thật (trừ example.com/placeholder)
+    if (/^https?:\/\/[^\s"'<>]+$/i.test(val)) {
+        if (/^https?:\/\/(?:www\.)?example\.com\b/i.test(val)) return undefined;
+        return val;
+    }
+
+    // Chấp nhận đường dẫn nội bộ hợp lệ (VD: /assets/...)
+    if (/^\/assets\/[^\s"'<>]+$/i.test(val)) {
+        return val;
+    }
+
+    // Chuẩn hóa Data URL base64 (loại bỏ xuống dòng/khoảng trắng thừa)
+    if (/^data:image\//i.test(val)) {
+        const commaIdx = val.indexOf(',');
+        if (commaIdx === -1) return undefined;
+        const header = val.slice(0, commaIdx + 1).replace(/\s+/g, '');
+        const payload = val.slice(commaIdx + 1).replace(/\s+/g, '');
+        if (!/;base64,$/i.test(header)) {
+            return payload.length >= 16 ? `${header}${payload}` : undefined;
+        }
+        if (payload.length < 32 || !/^[A-Za-z0-9+/=_-]+$/.test(payload)) {
+            return undefined;
+        }
+        return `${header}${payload}`;
+    }
+
+    // Tự động nhận diện raw Base64 (từ JSON của Skill Gemini hoặc tool ngoài) không kèm prefix data:image/...
+    const compactB64 = val.replace(/\s+/g, '');
+    if (compactB64.length >= 48 && /^[A-Za-z0-9+/=]+$/.test(compactB64)) {
+        if (compactB64.startsWith('iVBORw0KGgo')) return `data:image/png;base64,${compactB64}`;
+        if (compactB64.startsWith('/9j/')) return `data:image/jpeg;base64,${compactB64}`;
+        if (compactB64.startsWith('R0lGOD')) return `data:image/gif;base64,${compactB64}`;
+        if (compactB64.startsWith('UklGR')) return `data:image/webp;base64,${compactB64}`;
+        if (compactB64.startsWith('Qk')) return `data:image/bmp;base64,${compactB64}`;
+    }
+
+    return undefined;
+};
+
+/**
+ * Xóa bỏ các token [[DOCX_IMG_N]] còn sót lại khi đề không có ảnh hợp lệ để tránh lộ token thô hoặc gãy thẻ ảnh
+ */
+export const stripUnresolvedDocxTokens = (qs: Question[]): Question[] => {
+    const tokenPattern = /\[{1,2}\s*DOCX[_\s-]IMG[_\s-]*\d+\s*\]{1,2}/gi;
+    const cleanField = (val?: string) =>
+        val ? val.replace(tokenPattern, '').replace(/[ \t]+\n/g, '\n').replace(/\n{3,}/g, '\n\n').trim() : val;
+
+    return qs.map((q) => ({
+        ...q,
+        imageUrl: q.imageUrl && !tokenPattern.test(q.imageUrl) ? q.imageUrl : undefined,
+        text: cleanField(q.text) || '',
+        context: q.context ? cleanField(q.context) || undefined : undefined,
+        solution: q.solution ? cleanField(q.solution) || undefined : undefined,
+        options: q.options?.map((o) => cleanField(o) || ''),
+        subQuestions: q.subQuestions?.map((sq) => ({ ...sq, text: cleanField(sq.text) || '' })),
+    }));
+};
+
 const processAIQuestions = (rawData: any[]): Question[] => {
     // Đếm số lần mỗi context xuất hiện để phát hiện trường hợp AI tách nhầm đề bài câu đơn/Đúng-Sai vào context
     const contextCounts = new Map<string, number>();
@@ -440,7 +539,7 @@ const processAIQuestions = (rawData: any[]): Question[] => {
             points: item.points || (type === 'group-tf' ? 1.0 : 0.25),
             options: strippedOptions,
             correctAnswer: finalCorrectAnswer,
-            imageUrl: typeof item.imageUrl === 'string' && item.imageUrl.trim() && item.imageUrl.trim().toLowerCase() !== 'null' && item.imageUrl.trim().toLowerCase() !== 'undefined' ? item.imageUrl.trim() : undefined,
+            imageUrl: sanitizeImageUrl(item.imageUrl ?? item.image_url ?? item.image ?? item.img ?? item.imgUrl ?? item.img_url ?? item.imageBase64 ?? item.image_base64 ?? item.sBase64 ?? item.sbase64 ?? item.base64),
             solution: item.solution ? autoWrapLatex(normalizeHtmlBreaks(String(item.solution))) : undefined,
             subQuestions: item.subQuestions ? item.subQuestions.map((sq: any) => {
                 const sqRawLevel = sq.level ?? sq.muc_do ?? sq.mucdo ?? sq.mucDo ?? sq.do_kho ?? sq.dokho ?? sq.doKho ?? sq.difficulty ?? sq.bloom ?? sq.bloomLevel ?? sq.level_code ?? sq.cognitiveLevel;
@@ -1144,9 +1243,10 @@ export const parseQuestionsFromJSON = (input: string | any): { questions: Questi
         const rawSolution = normalizeHtmlBreaks(q.solution || q.explanation || q.loi_giai || q.huong_dan_giai || q.guide || '');
         const rawLevel = q.level ?? q.muc_do ?? q.mucdo ?? q.mucDo ?? q.do_kho ?? q.dokho ?? q.doKho ?? q.difficulty ?? q.bloom ?? q.bloomLevel ?? q.level_code ?? q.cognitiveLevel ?? q.cognitive_level ?? q.rank ?? q.phan_loai ?? q.phanLoai ?? q.tier ?? q.grade_level;
 
-        // Trích xuất chương học từ file JSON nếu có
+        // Trích xuất chương học và ảnh đính kèm từ file JSON nếu có
         const rawChapterName = q.chapterName || q.chapter || q.chuong || q.ten_chuong || q.tenChuong || q.chapter_name || q.quizCategory || q.category;
         const rawChapterId = q.chapterId || q.chapter_id;
+        const rawImageCandidate = q.imageUrl ?? q.image_url ?? q.image ?? q.img ?? q.imgUrl ?? q.img_url ?? q.imageBase64 ?? q.image_base64 ?? q.sBase64 ?? q.sbase64 ?? q.base64;
 
         return {
             ...q,
@@ -1154,6 +1254,7 @@ export const parseQuestionsFromJSON = (input: string | any): { questions: Questi
             level: normalizeLevel(rawLevel),
             chapterName: rawChapterName ? String(rawChapterName).trim() : undefined,
             chapterId: rawChapterId ? String(rawChapterId).trim() : undefined,
+            imageUrl: sanitizeImageUrl(rawImageCandidate),
             context: contextStr ? contextStr.replace(/\\\(|\\\)/g, '$').replace(/\\\[|\\\]/g, '$$') : undefined,
             text: mainTextStr.replace(/\\\(|\\\)/g, '$').replace(/\\\[|\\\]/g, '$$'),
             options: type === 'mcq' ? options : undefined,
