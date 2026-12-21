@@ -335,9 +335,10 @@ QUY TẮC BẮT BUỘC VỀ 'text' VÀ 'context' (ĐẶC BIỆT LÀ CÂU ĐÚNG/
    - ĐÚNG: context=null, text="Mặt Trời tỏa năng lượng...\\nXét các phát biểu sau:".
 2. CHỈ dùng trường 'context' khi trong đề có 1 đoạn thông tin, bài đọc, bảng số liệu dùng chung cho TỪ 2 CÂU HỎI RIÊNG BIỆT TRỞ LÊN (VD: "Dùng thông tin sau để trả lời câu 5, 6, 7"). Khi đó mới đặt đoạn chung vào 'context' của các câu đó và để 'text' là câu hỏi riêng của từng câu.
 
-MỨC ĐỘ & CÔNG THỨC:
+MỨC ĐỘ, CÔNG THỨC & ẢNH NHÚNG:
 - 'level': "B" (NB - Nhận biết), "H" (TH - Thông hiểu), "VD" (Vận dụng), "VDC" (Vận dụng cao). Nếu đề có nhãn [NB]/[B], [TH]/[H], [VD], [VDC] thì trích xuất rồi xóa nhãn khỏi 'text'; nếu chưa có thì tự phân loại.
 - LaTeX: Mọi công thức, ký hiệu toán/lý/hóa, số đo kèm đơn vị (VD: $\\Delta\\Phi$, $\\Omega$, $x^2$, $10^{-3}$, $12{,}5\\text{ m/s}$) BẮT BUỘC đặt trong cặp dấu $...$.
+- Ảnh nhúng (nếu văn bản có thẻ dạng [[DOCX_IMG_N]]): BẮT BUỘC giữ chính xác thẻ [[DOCX_IMG_N]] đưa vào trường 'imageUrl' của đúng câu hỏi đó và xóa thẻ khỏi 'text' (nếu câu có nhiều ảnh hoặc ảnh trong lời giải thì giữ thẻ còn lại đúng vị trí). Tuyệt đối KHÔNG tự bịa URL hay Base64.
 `;
 
 const normalizeHtmlBreaks = (raw: string): string => {
@@ -439,6 +440,7 @@ const processAIQuestions = (rawData: any[]): Question[] => {
             points: item.points || (type === 'group-tf' ? 1.0 : 0.25),
             options: strippedOptions,
             correctAnswer: finalCorrectAnswer,
+            imageUrl: typeof item.imageUrl === 'string' && item.imageUrl.trim() && item.imageUrl.trim().toLowerCase() !== 'null' && item.imageUrl.trim().toLowerCase() !== 'undefined' ? item.imageUrl.trim() : undefined,
             solution: item.solution ? autoWrapLatex(normalizeHtmlBreaks(String(item.solution))) : undefined,
             subQuestions: item.subQuestions ? item.subQuestions.map((sq: any) => {
                 const sqRawLevel = sq.level ?? sq.muc_do ?? sq.mucdo ?? sq.mucDo ?? sq.do_kho ?? sq.dokho ?? sq.doKho ?? sq.difficulty ?? sq.bloom ?? sq.bloomLevel ?? sq.level_code ?? sq.cognitiveLevel;
@@ -1278,6 +1280,7 @@ export const parseQuestionsFromText = async (rawText: string, includeSolutions: 
                 points: { type: Type.NUMBER },
                 options: { type: Type.ARRAY, items: { type: Type.STRING }, nullable: true },
                 correctAnswer: { type: Type.STRING, nullable: true },
+                imageUrl: { type: Type.STRING, nullable: true },
                 solution: { type: Type.STRING },
                 subQuestions: {
                     type: Type.ARRAY,
