@@ -19,7 +19,8 @@ import {
   updateQuizAcademicYear,
   batchUpdateQuizAcademicYear
 } from '../../services/storage';
-import { generateQuizFromPrompt, parseQuestionsFromPDF, parseQuestionsFromText } from '../../services/gemini';
+import { generateQuizFromPrompt, parseQuestionsFromPDF, parseQuestionsFromText, stripUnresolvedDocxTokens } from '../../services/gemini';
+import { DocxExtractResult, attachDocxImagesToQuestions } from '../../services/docxExtractor';
 import { normalizeFullText } from '../../services/vietnameseFixer';
 import { Quiz, User, Result, Chapter, Question, QuestionType, QuestionLevel, Grade, QuizType, Role, ClassRoom, QuizFolder, Lesson } from '../../types';
 import { v4 as uuidv4 } from 'uuid';
@@ -1180,12 +1181,35 @@ export default function AdminDashboard() {
     } catch (error: any) { alert(error.message); setIsAiLoading(false); }
   };
 
-  const handleTextExtract = async (text: string, includeSolutions: boolean = true) => {
-      if (!text.trim()) return;
+  const handleTextExtract = async (text: string, includeSolutions: boolean = true, docxMeta?: DocxExtractResult) => {
+      if (!text.trim() && (!docxMeta || docxMeta.images.length === 0)) return;
       setIsAiLoading(true);
       try {
-          const newQs = await parseQuestionsFromText(text, includeSolutions);
-          setQuestions([...questions, ...newQs]);
+          let newQs = await parseQuestionsFromText(text, includeSolutions);
+          if (docxMeta && docxMeta.images.length > 0) {
+              const imgRes = await attachDocxImagesToQuestions(newQs, docxMeta.text, docxMeta.images);
+              newQs = imgRes.questions;
+              setQuestions(prev => [...prev, ...newQs]);
+              const skippedNote = docxMeta.skippedUnsupportedCount > 0
+                ? `\n• Bỏ qua ${docxMeta.skippedUnsupportedCount} hình vector WMF/EMF (công thức cũ không hỗ trợ hiển thị web).`
+                : '';
+              const failNote = imgRes.failedCount > 0 ? `\n• Có ${imgRes.failedCount} ảnh chưa tải lên được.` : '';
+              showAlert(
+                "Bóc tách DOCX thành công",
+                `Đã trích xuất ${newQs.length} câu hỏi và tự động gắn ${imgRes.attachedCount}/${docxMeta.images.length} hình ảnh từ file Word!${skippedNote}${failNote}`,
+                "success"
+              );
+          } else {
+              newQs = stripUnresolvedDocxTokens(newQs);
+              setQuestions(prev => [...prev, ...newQs]);
+              if (docxMeta && docxMeta.skippedUnsupportedCount > 0) {
+                  showAlert(
+                    "Bóc tách DOCX thành công",
+                    `Đã trích xuất ${newQs.length} câu hỏi. Lưu ý: file có ${docxMeta.skippedUnsupportedCount} hình dạng WMF/EMF cũ hoặc lỗi không hỗ trợ tự động gắn ảnh.`,
+                    "info"
+                  );
+              }
+          }
       } catch (error: any) {
           alert(error.message);
       } finally {
