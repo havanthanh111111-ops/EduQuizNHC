@@ -309,8 +309,9 @@ const stripOptionLabel = (text: string): string => {
     if (!text) return "";
     // Chuẩn hóa dấu tiếng Việt và LaTeX trước
     let cleaned = normalizeFullText(text.trim());
-    // Xử lý đệ quy để xóa nhiều lớp nhãn (VD: "A. A. Nội dung")
-    const labelRegex = /^(\*?[A-Za-z0-9][\.\)\/\-:\s]\s*)/g;
+    // Chỉ xóa nhãn đáp án thực sự (VD: "A. ", "B) ", "*A. ", "a) ", "1. ", "A.$...")
+    // Không xóa ký tự đơn đứng trước dấu cách như "0 $^\circ C$", "5 m/s", "A và B"
+    const labelRegex = /^(?:\*?[A-D][.)/:]\s+|\*?[A-D]\.(?=\$)|\*?[a-d][.)/:]\s+|\*?[1-9][.)]\s+)/;
     
     while (labelRegex.test(cleaned)) {
         cleaned = cleaned.replace(labelRegex, "").trim();
@@ -318,76 +319,56 @@ const stripOptionLabel = (text: string): string => {
     return cleaned;
 };
 
-const EXTRACTION_INSTRUCTION = `Bạn là chuyên gia trích xuất và phân loại đề thi THPT quốc gia Việt Nam (Toán, Lý, Hóa, Sinh,...).
-NHIỆM VỤ: Chuyển đổi nội dung được cung cấp thành danh sách JSON chuẩn theo cấu trúc phân loại mức độ nhận thức và chùm dữ liệu dùng chung.
+const EXTRACTION_INSTRUCTION = `Bạn là Trợ Lý Chuyên Gia Chuyển Đổi & Bóc Tách Đề Thi Chuẩn Quốc Gia (Toán, Lý, Hóa, Sinh,...) cho hệ thống EduQuiz.
+NHIỆM VỤ: Đọc toàn bộ đề thi và chuyển 100% tất cả câu hỏi thành mảng JSON chuẩn (tuyệt đối không bỏ sót câu nào, bóc tách đủ Phần I, II, III).
 
-⚠️ QUY TẮC SỐ LƯỢNG & TÍNH TOÀN VẸN (BẮT BUỘC 100% - KHÔNG ĐƯỢC BỎ SÓT):
-1. BẮT BUỘC TRÍCH XUẤT 100% TẤT CẢ CÁC CÂU HỎI TRONG ĐOẠN ĐƯỢC GIAO:
-   - Trong đoạn văn bản có bao nhiêu câu hỏi (Ví dụ: 10 câu, 28 câu, 40 câu) thì bạn BẮT BUỘC phải trích xuất đầy đủ bấy nhiêu câu từ câu đầu tiên đến câu cuối cùng.
-   - TUYỆT ĐỐI KHÔNG ĐƯỢC BỎ SÓT, KHÔNG TỰ Ý RÚT GỌN, KHÔNG DỪNG LẠI GIỮA CHỪNG.
-   - Trích xuất tuần tự toàn bộ các phần: Phần I (Trắc nghiệm nhiều lựa chọn), Phần II (Trắc nghiệm Đúng/Sai), Phần III (Trả lời ngắn).
-2. NỘI DUNG & ĐÁP ÁN:
-   - Giữ nguyên toàn bộ câu từ, số liệu, đơn vị, biểu thức.
-   - Với câu trắc nghiệm Đúng/Sai (group-tf): BẮT BUỘC trích xuất đủ cả 4 ý con (a, b, c, d), kèm theo đáp án Đúng/Sai và lời giải giải thích cho từng ý.
-   - Với câu trả lời ngắn (short): BẮT BUỘC trích xuất đáp số chính xác vào 'correctAnswer'.
+QUY TẮC 3 DẠNG CÂU HỎI (GDPT 2018 / 2025):
+1. 'mcq': Trắc nghiệm 4 lựa chọn (A, B, C, D). 'options': mảng 4 chuỗi đã xóa nhãn "A.", "B.", "C.", "D.". 'correctAnswer': nội dung phương án đúng (không kèm nhãn A, B, C, D). 'points': 0.25.
+2. 'group-tf': Trắc nghiệm Đúng/Sai. 'subQuestions': đúng 4 ý a, b, c, d với 'text' (đã xóa nhãn "a)", "b)") và 'correctAnswer' ("True" hoặc "False"), 'level' từng ý ("B" | "H" | "VD" | "VDC"). 'points': 1.0.
+3. 'short': Trả lời ngắn. 'options': null, 'correctAnswer': giá trị số hoặc kết quả ngắn gọn (VD: "12.5", "-4", "$2\\pi$"). 'points': 0.25.
 
-QUY TẮC BÓC TÁCH DỮ LIỆU DÙNG CHUNG / LỜI DẪN CHUNG (Trường 'context') - BẮT BUỘC & CỰC KỲ QUAN TRỌNG:
-1. Nhận diện chùm câu hỏi có dữ liệu dùng chung:
-   - Khi có một đoạn văn bản, đồ thị, bảng số liệu, bối cảnh thực nghiệm hoặc thông tin được dùng chung cho nhiều câu hỏi (Ví dụ: "Sử dụng dữ liệu sau để trả lời Câu 1, Câu 2", "Dựa vào bảng số liệu sau trả lời từ câu 3 đến câu 5", "Thông tin chung cho các câu 15-18", hoặc các đoạn dẫn đầu một chùm câu hỏi).
-   - AI BẮT BUỘC trích xuất nguyên vẹn toàn bộ đoạn thông tin/dữ liệu/lời dẫn dùng chung này và đưa vào trường 'context' của TẤT CẢ các câu hỏi thuộc chùm đó.
-2. Nội dung câu hỏi ('text'):
-   - Trường 'text' của từng câu hỏi CHỈ CHỨA nội dung yêu cầu riêng biệt của câu đó (ví dụ: "Tính gia tốc chuyển động của vật...", "Góc lệch cực đại của con lắc bằng bao nhiêu?").
-   - TUYỆT ĐỐI KHÔNG lặp lại đoạn dữ liệu dùng chung vào 'text'.
-3. Câu hỏi độc lập:
-   - Nếu câu hỏi đứng riêng rẽ, không có lời dẫn/dữ liệu dùng chung cho nhiều câu, để trường 'context': null hoặc không điền.
+QUY TẮC BẮT BUỘC VỀ 'text' VÀ 'context' (ĐẶC BIỆT LÀ CÂU ĐÚNG/SAI):
+1. TUYỆT ĐỐI KHÔNG tách đề bài của 1 câu Đúng/Sai (group-tf) làm lời dẫn 'context':
+   - Với mọi câu hỏi đứng riêng (đặc biệt là 'group-tf'), toàn bộ đoạn văn mở đầu, hiện tượng, số liệu ban đầu và câu kết nối ("Xét các phát biểu sau:", "Cho các mệnh đề sau:") BẮT BUỘC phải nằm chung trong trường 'text'.
+   - Trường 'context' của câu đó BẮT BUỘC phải là null (hoặc rỗng).
+   - SAI: context="Mặt Trời tỏa năng lượng...", text="Xét các phát biểu sau:" -> TUYỆT ĐỐI KHÔNG LÀM VẬY.
+   - ĐÚNG: context=null, text="Mặt Trời tỏa năng lượng...\\nXét các phát biểu sau:".
+2. CHỈ dùng trường 'context' khi trong đề có 1 đoạn thông tin, bài đọc, bảng số liệu dùng chung cho TỪ 2 CÂU HỎI RIÊNG BIỆT TRỞ LÊN (VD: "Dùng thông tin sau để trả lời câu 5, 6, 7"). Khi đó mới đặt đoạn chung vào 'context' của các câu đó và để 'text' là câu hỏi riêng của từng câu.
 
-QUY TẮC PHÂN LOẠI MỨC ĐỘ NHẬN THỨC (level: "B" | "H" | "VD" | "VDC") - BẮT BUỘC:
-Mỗi câu hỏi và mỗi ý con a, b, c, d của câu Đúng/Sai BẮT BUỘC phải có trường 'level' thuộc một trong 4 mức độ:
-1. "B" (Biết / Nhận biết): Nhận diện định nghĩa, khái niệm, công thức, định luật trực tiếp, áp dụng công thức 1 bước đơn giản.
-2. "H" (Hiểu / Thông hiểu): Hiểu bản chất vấn đề, giải thích hiện tượng, đọc đồ thị/bảng biến thiên/hình vẽ cơ bản, tính toán 1-2 bước.
-3. "VD" (Vận dụng): Tổng hợp kiến thức, liên hệ thực tiễn, tính toán nhiều bước, biến đổi toán học/vật lý phức tạp.
-4. "VDC" (Vận dụng cao): Bài toán cực trị, phân hóa điểm 9-10, tình huống thực nghiệm sáng tạo, tư duy liên chương/tổng hợp cao.
-
-QUY TẮC TRÍCH XUẤT ĐẶC BIỆT:
-- Nếu tài liệu gốc có sẵn nhãn mức độ như [B], [NB], [H], [TH], [VD], [VDC], (Biết), (Hiểu)... -> Trích xuất chính xác level và xóa nhãn đó khỏi nội dung 'text'.
-- Nếu tài liệu gốc KHÔNG CÓ nhãn mức độ -> AI BẮT BUỘC TỰ ĐÁNH GIÁ và GÁN 'level' chuẩn xác ("B", "H", "VD", "VDC") cho câu hỏi và từng ý con a, b, c, d.
-
-QUY TẮC CẤU TRÚC CHI TIẾT:
-1. MCQ (Trắc nghiệm 4 lựa chọn):
-   - 'type': "mcq"
-   - 'context': Lời dẫn/dữ liệu dùng chung (nếu có) hoặc null
-   - 'level': "B" | "H" | "VD" | "VDC"
-   - 'options': Mảng 4 phương án đã làm sạch (xóa "A.", "B.", "C.", "D.").
-   - 'correctAnswer': BẮT BUỘC điền nội dung của phương án đúng (không kèm nhãn A, B, C, D).
-2. GROUP-TF (Trắc nghiệm Đúng/Sai):
-   - 'type': "group-tf"
-   - 'context': Lời dẫn/dữ liệu dùng chung (nếu có) hoặc null
-   - 'level': Mức độ chung của câu ("B" | "H" | "VD" | "VDC").
-   - 'subQuestions': Mảng 4 ý (a, b, c, d), mỗi ý có:
-     + 'text': Nội dung ý (đã xóa nhãn "a)", "b)").
-     + 'correctAnswer': "True" hoặc "False".
-     + 'level': Mức độ của riêng ý đó ("B" | "H" | "VD" | "VDC"). Thông thường ý a: "B", ý b: "H", ý c: "VD", ý d: "VDC" hoặc theo nội dung câu.
-   - 'solution': Lời giải chi tiết giải thích cho cả 4 ý: a) Đúng vì... b) Sai vì...
-3. SHORT (Trả lời ngắn):
-   - 'type': "short"
-   - 'context': Lời dẫn/dữ liệu dùng chung (nếu có) hoặc null
-   - 'level': "B" | "H" | "VD" | "VDC" (thường là "VD" hoặc "VDC")
-   - 'correctAnswer': Giá trị số hoặc biểu thức ngắn (VD: "12.5", "-4", "$12{,}5$", "$2\\pi$")
-   - 'options': null
-4. LaTeX & Công thức (QUAN TRỌNG):
-   - MỌI công thức toán/lý/hóa, phương trình, số mũ, chỉ số dưới, phân số (\frac), căn (\sqrt), hằng số/đại lượng (\alpha, \pi, \Omega, \Delta), số đo kèm đơn vị (VD: $12{,}5\\text{ m/s}$, $x = 4\\cos(10\\pi t)$, $\\frac{1}{2}$, $\\sqrt{3}$) BẮT BUỘC PHẢI BAO TRONG CẶP DẤU $...$.
-   - Tuyệt đối không để sót công thức/phân số/ký hiệu toán trần mà không có cặp dấu $.
+MỨC ĐỘ & CÔNG THỨC:
+- 'level': "B" (NB - Nhận biết), "H" (TH - Thông hiểu), "VD" (Vận dụng), "VDC" (Vận dụng cao). Nếu đề có nhãn [NB]/[B], [TH]/[H], [VD], [VDC] thì trích xuất rồi xóa nhãn khỏi 'text'; nếu chưa có thì tự phân loại.
+- LaTeX: Mọi công thức, ký hiệu toán/lý/hóa, số đo kèm đơn vị (VD: $\\Delta\\Phi$, $\\Omega$, $x^2$, $10^{-3}$, $12{,}5\\text{ m/s}$) BẮT BUỘC đặt trong cặp dấu $...$.
 `;
 
+const normalizeHtmlBreaks = (raw: string): string => {
+    if (!raw || typeof raw !== 'string') return raw || '';
+    return raw
+        .replace(/<br\s*\/?>\r?\n/gi, '\n')
+        .replace(/\r?\n<br\s*\/?>/gi, '\n')
+        .replace(/<br\s*\/?>/gi, '\n');
+};
+
 const processAIQuestions = (rawData: any[]): Question[] => {
+    // Đếm số lần mỗi context xuất hiện để phát hiện trường hợp AI tách nhầm đề bài câu đơn/Đúng-Sai vào context
+    const contextCounts = new Map<string, number>();
+    rawData.forEach((item: any) => {
+        const rawCtx = item?.context ?? item?.loi_dan ?? item?.dan_nhap ?? item?.doan_van ?? item?.bai_doc ?? item?.common_data ?? item?.shared_context ?? item?.shared_text ?? item?.sharedContext;
+        if (typeof rawCtx === 'string') {
+            const norm = normalizeHtmlBreaks(rawCtx).trim();
+            if (norm && norm.toLowerCase() !== 'null' && norm.toLowerCase() !== 'undefined') {
+                contextCounts.set(norm, (contextCounts.get(norm) || 0) + 1);
+            }
+        }
+    });
+
     return rawData.map((item: any) => {
         const type = item.type?.toLowerCase() || 'mcq';
-        const strippedOptions = item.options ? item.options.map((opt: string) => autoWrapLatex(stripOptionLabel(opt))) : (type === 'mcq' ? [] : undefined);
-        let finalCorrectAnswer = item.correctAnswer ? autoWrapLatex(String(item.correctAnswer)) : item.correctAnswer;
+        const strippedOptions = item.options ? item.options.map((opt: string) => autoWrapLatex(stripOptionLabel(normalizeHtmlBreaks(opt)))) : (type === 'mcq' ? [] : undefined);
+        let finalCorrectAnswer = item.correctAnswer ? autoWrapLatex(normalizeHtmlBreaks(String(item.correctAnswer))) : item.correctAnswer;
 
         // Xử lý trích xuất level từ mọi trường hoặc từ text câu hỏi
         const rawLevel = item.level ?? item.muc_do ?? item.mucdo ?? item.mucDo ?? item.do_kho ?? item.dokho ?? item.doKho ?? item.difficulty ?? item.bloom ?? item.bloomLevel ?? item.level_code ?? item.cognitiveLevel ?? item.cognitive_level ?? item.rank ?? item.phan_loai;
-        let extractedMain = extractLevelFromText(item.text || "");
+        let extractedMain = extractLevelFromText(normalizeHtmlBreaks(item.text || ""));
         let finalLevel = normalizeLevel(rawLevel) || extractedMain.level;
         let cleanedText = autoWrapLatex(extractedMain.cleanText);
 
@@ -395,21 +376,32 @@ const processAIQuestions = (rawData: any[]): Question[] => {
         const rawContext = item.context ?? item.loi_dan ?? item.dan_nhap ?? item.doan_van ?? item.bai_doc ?? item.common_data ?? item.shared_context ?? item.shared_text ?? item.sharedContext;
         let finalContext: string | undefined = undefined;
         if (typeof rawContext === 'string') {
-            const trimmed = rawContext.trim();
+            const trimmed = normalizeHtmlBreaks(rawContext).trim();
             if (trimmed && trimmed.toLowerCase() !== 'null' && trimmed.toLowerCase() !== 'undefined') {
                 finalContext = autoWrapLatex(trimmed.replace(/\\\(|\\\)/g, '$').replace(/\\\[|\\\]/g, '$$'));
+                // Nếu chỉ 1 câu dùng đoạn context này (đặc biệt là câu Đúng/Sai bị tách đề bài vào context),
+                // gộp ngược vào 'text' và xóa 'context' theo đúng quy tắc Skill EduQuiz
+                const shareCount = contextCounts.get(trimmed) || 0;
+                const looksLikeGroupTfConnector = type === 'group-tf' && (
+                    cleanedText.length < 80 ||
+                    /^(?:xét|cho|trong)\s+(?:các\s+)?(?:phát biểu|mệnh đề|nhận định|kết luận|ý)/i.test(cleanedText.trim())
+                );
+                if (shareCount <= 1 && (type === 'group-tf' || looksLikeGroupTfConnector)) {
+                    cleanedText = cleanedText ? `${finalContext}\n${cleanedText}` : finalContext;
+                    finalContext = undefined;
+                }
             }
         }
 
         if (type === 'mcq' && item.correctAnswer && item.options) {
-            let ansText = item.correctAnswer.trim();
-            const matchLabel = ansText.match(/(?:Đáp án|Chọn|Câu\s*\d+[:\s]*|^)\s*([A-D])(?:\.|\s|$)/i);
+            let ansText = normalizeHtmlBreaks(String(item.correctAnswer)).trim();
+            const matchLabel = ansText.match(/^(?:(?:Đáp án|Chọn|Câu\s*\d+)[:\s]*([A-D])[\.\)\s]*|([A-D])[\.\)\s]*)$/i);
             
             if (matchLabel) {
-                const label = matchLabel[1].toUpperCase();
+                const label = (matchLabel[1] || matchLabel[2]).toUpperCase();
                 const index = label.charCodeAt(0) - 65;
                 if (item.options[index]) {
-                    finalCorrectAnswer = autoWrapLatex(stripOptionLabel(item.options[index]));
+                    finalCorrectAnswer = autoWrapLatex(stripOptionLabel(normalizeHtmlBreaks(item.options[index])));
                 }
             } else {
                 finalCorrectAnswer = autoWrapLatex(stripOptionLabel(ansText));
@@ -432,7 +424,7 @@ const processAIQuestions = (rawData: any[]): Question[] => {
         }
 
         if (type === 'short') {
-            finalCorrectAnswer = autoWrapLatex(item.correctAnswer?.toString().trim() || "");
+            finalCorrectAnswer = autoWrapLatex(normalizeHtmlBreaks(item.correctAnswer?.toString() || "").trim());
         }
 
         return {
@@ -444,13 +436,13 @@ const processAIQuestions = (rawData: any[]): Question[] => {
             context: finalContext,
             text: cleanedText,
             level: finalLevel,
-            points: item.points || (type === 'mcq' ? 0.25 : type === 'group-tf' ? 1.0 : 0.5),
+            points: item.points || (type === 'group-tf' ? 1.0 : 0.25),
             options: strippedOptions,
             correctAnswer: finalCorrectAnswer,
-            solution: item.solution ? autoWrapLatex(String(item.solution)) : undefined,
+            solution: item.solution ? autoWrapLatex(normalizeHtmlBreaks(String(item.solution))) : undefined,
             subQuestions: item.subQuestions ? item.subQuestions.map((sq: any) => {
                 const sqRawLevel = sq.level ?? sq.muc_do ?? sq.mucdo ?? sq.mucDo ?? sq.do_kho ?? sq.dokho ?? sq.doKho ?? sq.difficulty ?? sq.bloom ?? sq.bloomLevel ?? sq.level_code ?? sq.cognitiveLevel;
-                const sqExtract = extractLevelFromText(sq.text || "");
+                const sqExtract = extractLevelFromText(normalizeHtmlBreaks(sq.text || ""));
                 return { 
                     ...sq, 
                     id: uuidv4(),
@@ -499,27 +491,37 @@ export const getAIKey = (): string => {
 };
 
 export const FALLBACK_MODELS = [
-    'gemini-3.1-flash-lite',
-    'gemini-flash-latest',
-    'gemini-3.8-flash',
-    'gemini-4-argon'
+    'gemini-helium',
+    'gemini-3.5-flash-lite',
+    'gemini-flash-latest'
 ];
+
+const errorString = (err: any): string => {
+    if (!err) return '';
+    if (typeof err === 'string') return err;
+    const parts: string[] = [];
+    if (err.message) parts.push(String(err.message));
+    if (err.status) parts.push(String(err.status));
+    if (err.code) parts.push(String(err.code));
+    if (parts.length > 0) return parts.join(' ');
+    try { return JSON.stringify(err); } catch { return String(err); }
+};
 
 export const formatAIError = (error: any): string => {
     if (!error) return "Đã xảy ra lỗi kết nối AI không xác định.";
-    const raw = typeof error === 'string' ? error : (error.message || JSON.stringify(error));
+    const raw = errorString(error);
     
     if (raw.includes('429') || raw.includes('RESOURCE_EXHAUSTED') || raw.includes('quota') || raw.includes('Quota exceeded') || raw.includes('limit: 20')) {
-        return "Tài khoản Gemini API của bạn đã tạm thời đạt giới hạn tần suất yêu cầu (Rate Limit / Quota Exceeded của gói miễn phí). Vui lòng đợi khoảng 30–60 giây rồi thử lại, hoặc thêm phương thức thanh toán trên Google AI Studio để mở rộng hạn mức.";
+        return "Tài khoản Gemini API đã chạm giới hạn lượt gọi (429 / Quota Exceeded của gói miễn phí). Vui lòng đợi 30–60 giây rồi thử lại, hoặc dùng tính năng dán JSON từ Skill ngoài (tốn 0 lượt API).";
     }
     if (raw.includes('503') || raw.includes('UNAVAILABLE') || raw.includes('high demand')) {
-        return "Máy chủ AI của Google hiện đang có lượng truy cập tăng đột biến (503 High Demand). Vui lòng thử lại sau giây lát.";
+        return "Máy chủ AI của Google hiện đang quá tải tạm thời (503). Vui lòng thử lại sau giây lát.";
     }
-    if (raw.includes('API key') || raw.includes('API_KEY') || raw.includes('UNAUTHENTICATED')) {
-        return "Khóa API Gemini chưa hợp lệ hoặc chưa được cấu hình. Vui lòng kiểm tra lại biến môi trường GEMINI_API_KEY trong hệ thống.";
+    if (raw.includes('API key') || raw.includes('API_KEY') || raw.includes('UNAUTHENTICATED') || raw.includes('PERMISSION_DENIED') || raw.includes('401') || raw.includes('403')) {
+        return "Khóa API Gemini chưa hợp lệ hoặc chưa được cấp quyền. Vui lòng kiểm tra lại GEMINI_API_KEY.";
     }
-    if (raw.includes('timeout') || raw.includes('timed out') || raw.includes('TIMEOUT')) {
-        return "Quá thời gian phản hồi từ máy chủ AI (Timeout). Vui lòng thử lại với số lượng câu hỏi ít hơn hoặc kiểm tra kết nối mạng.";
+    if (raw.includes('timeout') || raw.includes('timed out') || raw.includes('TIMEOUT') || raw.includes('Quá thời gian phản hồi')) {
+        return "Quá thời gian phản hồi từ máy chủ AI (Timeout). Hãy thử chọn chế độ ⚡ Chỉ Đ/A hoặc chia nhỏ file đề hơn.";
     }
     return raw;
 };
@@ -527,7 +529,7 @@ export const formatAIError = (error: any): string => {
 // Nhận diện lỗi không thể phục hồi bằng cách đổi model với cùng một API Key
 export const isFatalAIError = (err: any): boolean => {
     if (!err) return false;
-    const raw = typeof err === 'string' ? errorString(err) : '';
+    const raw = errorString(err);
     return raw.includes('429') || 
            raw.includes('RESOURCE_EXHAUSTED') || 
            raw.includes('quota') || 
@@ -535,12 +537,10 @@ export const isFatalAIError = (err: any): boolean => {
            raw.includes('limit: 20') ||
            raw.includes('API key') || 
            raw.includes('API_KEY') || 
-           raw.includes('UNAUTHENTICATED');
-};
-
-const errorString = (err: any): string => {
-    if (!err) return '';
-    return typeof err === 'string' ? err : (err.message || JSON.stringify(err));
+           raw.includes('UNAUTHENTICATED') ||
+           raw.includes('PERMISSION_DENIED') ||
+           raw.includes('401') ||
+           raw.includes('403');
 };
 
 export const callAIWithFallback = async (
@@ -901,7 +901,7 @@ export const parseQuestionsFromPDF = async (base64Data: string, includeSolutions
         },
         config: { 
           responseMimeType: "application/json",
-          maxOutputTokens: 8192,
+          maxOutputTokens: 32768,
           responseSchema: {
               type: Type.ARRAY,
               items: {
@@ -934,7 +934,7 @@ export const parseQuestionsFromPDF = async (base64Data: string, includeSolutions
           }
         }
       })
-    );
+    , undefined, 120000);
 
     const textOutput = response.text || "[]";
     const rawData = safeJsonParse(textOutput, []);
@@ -1136,10 +1136,10 @@ export const parseQuestionsFromJSON = (input: string | any): { questions: Questi
         }
 
         // Question context & text:
-        const contextStr = q.context || q.loi_dan || q.dan_nhap || q.doan_van || q.bai_doc || '';
-        const mainTextStr = q.text || q.question || q.content || q.cau_hoi || q.title || '';
+        const contextStr = normalizeHtmlBreaks(q.context || q.loi_dan || q.dan_nhap || q.doan_van || q.bai_doc || '');
+        const mainTextStr = normalizeHtmlBreaks(q.text || q.question || q.content || q.cau_hoi || q.title || '');
 
-        const rawSolution = q.solution || q.explanation || q.loi_giai || q.huong_dan_giai || q.guide || '';
+        const rawSolution = normalizeHtmlBreaks(q.solution || q.explanation || q.loi_giai || q.huong_dan_giai || q.guide || '');
         const rawLevel = q.level ?? q.muc_do ?? q.mucdo ?? q.mucDo ?? q.do_kho ?? q.dokho ?? q.doKho ?? q.difficulty ?? q.bloom ?? q.bloomLevel ?? q.level_code ?? q.cognitiveLevel ?? q.cognitive_level ?? q.rank ?? q.phan_loai ?? q.phanLoai ?? q.tier ?? q.grade_level;
 
         // Trích xuất chương học từ file JSON nếu có
@@ -1155,9 +1155,9 @@ export const parseQuestionsFromJSON = (input: string | any): { questions: Questi
             context: contextStr ? contextStr.replace(/\\\(|\\\)/g, '$').replace(/\\\[|\\\]/g, '$$') : undefined,
             text: mainTextStr.replace(/\\\(|\\\)/g, '$').replace(/\\\[|\\\]/g, '$$'),
             options: type === 'mcq' ? options : undefined,
-            correctAnswer: typeof correctAnswer === 'string' ? correctAnswer.replace(/\\\(|\\\)/g, '$').replace(/\\\[|\\\]/g, '$$') : String(correctAnswer),
+            correctAnswer: typeof correctAnswer === 'string' ? normalizeHtmlBreaks(correctAnswer).replace(/\\\(|\\\)/g, '$').replace(/\\\[|\\\]/g, '$$') : String(correctAnswer),
             solution: rawSolution.replace(/\\\(|\\\)/g, '$').replace(/\\\[|\\\]/g, '$$'),
-            points: q.points || q.score || q.diem || (type === 'mcq' ? 0.25 : 1.0),
+            points: q.points || q.score || q.diem || (type === 'group-tf' ? 1.0 : 0.25),
             subQuestions: type === 'group-tf' ? subQuestions : undefined
         };
     });
@@ -1174,14 +1174,27 @@ export const parseQuestionsFromJSON = (input: string | any): { questions: Questi
 };
 
 /**
- * Tách văn bản đề thi thành các lô (batch) câu hỏi hợp lý (mỗi lô 12-15 câu)
- * để AI xử lý tối ưu, không bị quá tải token, tránh rate limit và KHÔNG BAO GIỜ bỏ sót câu hỏi.
+ * Tách văn bản đề thi thành các lô (batch) hợp lý nhằm giảm tối đa số lượt gọi API
+ * mà vẫn đảm bảo đủ token đầu ra cho toàn bộ câu hỏi.
  */
-export const splitTextIntoBatches = (rawText: string, targetBatchSize: number = 14): string[] => {
+export const splitTextIntoBatches = (rawText: string, targetBatchSize: number = 25): string[] => {
     const text = rawText.trim();
     if (!text) return [];
 
-    // 1. Kiểm tra cấu trúc các PHẦN (PHẦN I, PHẦN II, PHẦN III hoặc Phần 1, Phần 2, Phần 3)
+    // Đếm nhanh số câu hỏi trong toàn bộ văn bản: nếu vừa 1 lô thì gửi 1 lần duy nhất
+    // (tránh cắt vụn PHẦN I, II, III thành 3-5 request riêng làm tốn quota gấp bội)
+    const allQMatches = text.match(/(?:^|\n)(?:Câu|CÂU|Bài|BÀI|Question|QUESTION)\s*\d+[\.\:\-\/\s]/g);
+    if (allQMatches && allQMatches.length <= targetBatchSize && text.length <= 16000) {
+        return [text];
+    }
+
+    // Nếu dài hơn targetBatchSize, ưu tiên tách đều theo ranh giới câu hỏi trên toàn văn bản
+    const byQuestions = splitSingleSectionByQuestions(text, targetBatchSize);
+    if (byQuestions.length > 1) {
+        return byQuestions;
+    }
+
+    // Dự phòng nếu có nhiều PHẦN dài
     const partPattern = /(?:^|\n)(?=(?:PHẦN|Phần|PART|Part|CHỦ ĐỀ|Chủ đề)\s+(?:[I|V|X\d]+|\d+)[:.\s])/;
     const rawParts = text.split(partPattern).map(p => p.trim()).filter(Boolean);
 
@@ -1194,7 +1207,7 @@ export const splitTextIntoBatches = (rawText: string, targetBatchSize: number = 
         if (allBatches.length > 0) return allBatches;
     }
 
-    return splitSingleSectionByQuestions(text, targetBatchSize);
+    return [text];
 };
 
 const splitSingleSectionByQuestions = (sectionText: string, targetBatchSize: number = 14): string[] => {
@@ -1249,7 +1262,7 @@ const splitSingleSectionByQuestions = (sectionText: string, targetBatchSize: num
 
 export const parseQuestionsFromText = async (rawText: string, includeSolutions: boolean = true): Promise<Question[]> => {
     const ai = getAIClient();
-    const batchSize = includeSolutions ? 14 : 18;
+    const batchSize = includeSolutions ? 20 : 32;
     const batches = splitTextIntoBatches(rawText, batchSize);
 
     // Schema chung cho từng lô bóc tách
@@ -1286,14 +1299,14 @@ export const parseQuestionsFromText = async (rawText: string, includeSolutions: 
 
     const modeInstruction = includeSolutions 
         ? `BẮT BUỘC TRÍCH XUẤT 100% TẤT CẢ CÁC CÂU HỎI KÈM LỜI GIẢI CHI TIẾT (solution).`
-        : `CHẾ ĐỘ BÓC TÁCH NHANH (CHỈ ĐÁP ÁN - KHÔNG GIẢI CHI TIẾT): BẮT BUỘC TRÍCH XUẤT 100% TẤT CẢ CÁC CÂU HỎI. Để trường 'solution': "" (chuỗi rỗng), KHÔNG cần giải chi tiết để tăng tốc độ tối đa.`;
+        : `CHẾ ĐỘ BÓC TÁCH NHANH (CHỈ ĐÁP ÁN - KHÔNG GIẢI CHI TIẾT): BẮT BUỘC TRÍCH XUẤT 100% TẤT CẢ CÁC CÂU HỎI. Để trường 'solution': "" (chuỗi rỗng), KHÔNG viết lời giải để tăng tốc tối đa.`;
 
     const processSingleBatchWithRetry = async (batchText: string, batchIndex: number, totalBatches: number): Promise<any[]> => {
         const prompt = `${EXTRACTION_INSTRUCTION}
 
 ${modeInstruction}
 
-${totalBatches > 1 ? `[ĐOẠN TRÍCH XUẤT ${batchIndex + 1}/${totalBatches}] - BẮT BUỘC TRÍCH XUẤT 100% TẤT CẢ CÁC CÂU HỎI TRONG ĐOẠN NÀY, KHÔNG ĐƯỢC BỎ SÓT CÂU NÀO:\n` : 'NỘI DUNG VĂN BẢN CẦN TRÍCH XUẤT VÀ PHÂN LOẠI MỨC ĐỘ:\n'}${batchText}`;
+${totalBatches > 1 ? `[ĐOẠN TRÍCH XUẤT ${batchIndex + 1}/${totalBatches}] - BẮT BUỘC TRÍCH XUẤT 100% TẤT CẢ CÁC CÂU HỎI TRONG ĐOẠN NÀY:\n` : 'NỘI DUNG ĐỀ THI CẦN TRÍCH XUẤT:\n'}${batchText}`;
 
         let lastErr: any = null;
         for (let attempt = 1; attempt <= 2; attempt++) {
@@ -1304,11 +1317,11 @@ ${totalBatches > 1 ? `[ĐOẠN TRÍCH XUẤT ${batchIndex + 1}/${totalBatches}] 
                         contents: prompt,
                         config: {
                             responseMimeType: "application/json",
-                            maxOutputTokens: 8192,
+                            maxOutputTokens: 32768,
                             responseSchema: batchSchema
                         }
                     })
-                );
+                , undefined, 90000);
 
                 const textOutput = response.text || "[]";
                 const parsed = safeJsonParse(textOutput, []);
@@ -1316,6 +1329,10 @@ ${totalBatches > 1 ? `[ĐOẠN TRÍCH XUẤT ${batchIndex + 1}/${totalBatches}] 
             } catch (err: any) {
                 lastErr = err;
                 console.warn(`Lô ${batchIndex + 1} thử lần ${attempt} thất bại:`, err);
+                // Nếu là lỗi hết quota / key sai thì dừng ngay, không retry đốt thêm lượt
+                if (isFatalAIError(err)) {
+                    throw err;
+                }
                 if (attempt < 2) {
                     await new Promise(res => setTimeout(res, 800));
                 }
@@ -1343,6 +1360,10 @@ ${totalBatches > 1 ? `[ĐOẠN TRÍCH XUẤT ${batchIndex + 1}/${totalBatches}] 
                 }
             } catch (batchErr: any) {
                 console.error(`Lỗi lô ${i + 1}/${batches.length}:`, batchErr);
+                if (isFatalAIError(batchErr)) {
+                    if (allRawItems.length === 0) throw batchErr;
+                    break;
+                }
                 if (allRawItems.length === 0 && i === batches.length - 1) {
                     throw batchErr;
                 }
