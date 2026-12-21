@@ -170,6 +170,8 @@ const QuestionSection: React.FC<QuestionSectionProps> = ({
     const [activeTreePickerQId, setActiveTreePickerQId] = useState<string | null>(null);
     const [treeSearchQuery, setTreeSearchQuery] = useState('');
     const [treePickerGrade, setTreePickerGrade] = useState<string>(quizGrade || '12');
+    const [brokenImgMap, setBrokenImgMap] = useState<Record<string, string>>({});
+    const [imgRetryTick, setImgRetryTick] = useState<Record<string, number>>({});
 
     // Tổ chức danh sách bài học theo Cây thư mục: Khối -> Chương (thứ tự chuẩn) -> Bài học (thứ tự bài 1, 2, 3...)
     const organizedLessonsTree = useMemo(() => {
@@ -675,34 +677,90 @@ const QuestionSection: React.FC<QuestionSectionProps> = ({
                         onDragOver={(e) => { e.preventDefault(); e.stopPropagation(); }}
                         className="mb-8 p-6 bg-slate-50 rounded-[2rem] border-2 border-dashed border-slate-200 hover:border-blue-300 transition-all flex flex-col md:flex-row items-center gap-8"
                     >
-                        <div className="shrink-0 relative">
-                            {q.imageUrl ? (
-                                <img src={q.imageUrl} className="w-32 h-32 object-cover rounded-[1.5rem] border-4 border-white shadow-lg" alt="q" />
-                            ) : (
-                                <div 
-                                    onClick={() => handlePasteClipboardImage(q.id)}
-                                    className={`w-32 h-32 bg-white border-2 border-slate-200 hover:border-emerald-500 hover:bg-emerald-50/40 rounded-[1.5rem] flex flex-col items-center justify-center text-slate-400 hover:text-emerald-700 cursor-pointer group shadow-sm transition-all ${uploadingId === q.id ? 'opacity-50 pointer-events-none' : ''}`}
-                                    title="Click để dán ảnh từ Clipboard (Ctrl + V) hoặc kéo thả file ảnh vào đây"
-                                >
-                                    {uploadingId === q.id ? <Loader2 className="animate-spin text-blue-500" size={32}/> : <ClipboardPaste size={30} className="group-hover:scale-110 transition-transform text-emerald-600"/>}
-                                    <span className="text-[9px] font-black uppercase mt-1.5 text-center px-2">
-                                        {uploadingId === q.id ? 'Đang tải...' : 'Click dán ảnh (Ctrl+V)'}
-                                    </span>
-                                </div>
-                            )}
-                        </div>
-                        <div className="flex flex-col gap-3 flex-1">
-                            <div className="flex flex-wrap items-center justify-between gap-2">
-                                <div className="flex items-center gap-2">
-                                    <h4 className="font-black text-slate-800 text-xs uppercase tracking-tight">
-                                        Đính kèm hình ảnh minh họa
-                                    </h4>
-                                    {q.imageUrl && (
-                                        <span className="text-[9px] font-bold text-emerald-600 bg-emerald-50 px-2.5 py-0.5 rounded-full border border-emerald-200">
-                                            ✓ Đã gán ảnh
-                                        </span>
-                                    )}
-                                </div>
+                        {(() => {
+                            const hasUrl = Boolean(q.imageUrl && q.imageUrl.trim());
+                            const isImgBroken = hasUrl && brokenImgMap[q.id] === q.imageUrl;
+                            const retryNum = imgRetryTick[q.id] || 0;
+                            const imgSrcWithRetry = hasUrl && retryNum > 0 && /^https?:\/\//i.test(q.imageUrl!)
+                                ? `${q.imageUrl}${q.imageUrl!.includes('?') ? '&' : '?'}r=${retryNum}`
+                                : q.imageUrl;
+
+                            return (
+                                <>
+                                    <div className="shrink-0 relative">
+                                        {hasUrl && !isImgBroken ? (
+                                            <img
+                                                key={`${q.id}-${q.imageUrl}-${retryNum}`}
+                                                src={imgSrcWithRetry}
+                                                className="w-32 h-32 object-cover rounded-[1.5rem] border-4 border-white shadow-lg bg-white"
+                                                alt="Hình minh họa câu hỏi"
+                                                onLoad={() => {
+                                                    if (brokenImgMap[q.id]) {
+                                                        setBrokenImgMap(prev => {
+                                                            const next = { ...prev };
+                                                            delete next[q.id];
+                                                            return next;
+                                                        });
+                                                    }
+                                                }}
+                                                onError={() => {
+                                                    setBrokenImgMap(prev => ({ ...prev, [q.id]: q.imageUrl || '' }));
+                                                }}
+                                            />
+                                        ) : hasUrl && isImgBroken ? (
+                                            <div className="w-32 h-32 bg-amber-50 border-2 border-amber-300 rounded-[1.5rem] flex flex-col items-center justify-center text-amber-800 p-2 text-center shadow-sm">
+                                                <AlertTriangle size={24} className="text-amber-600 mb-1 shrink-0" />
+                                                <span className="text-[9px] font-black uppercase leading-tight">
+                                                    Ảnh bị lỗi / Không tải được
+                                                </span>
+                                                <button
+                                                    type="button"
+                                                    onClick={() => {
+                                                        setBrokenImgMap(prev => {
+                                                            const next = { ...prev };
+                                                            delete next[q.id];
+                                                            return next;
+                                                        });
+                                                        setImgRetryTick(prev => ({ ...prev, [q.id]: (prev[q.id] || 0) + 1 }));
+                                                    }}
+                                                    className="mt-1.5 px-2 py-0.5 bg-amber-600 hover:bg-amber-700 text-white rounded-lg text-[8px] font-black uppercase flex items-center gap-1"
+                                                >
+                                                    <RotateCcw size={9} /> Thử lại
+                                                </button>
+                                            </div>
+                                        ) : (
+                                            <div 
+                                                onClick={() => handlePasteClipboardImage(q.id)}
+                                                className={`w-32 h-32 bg-white border-2 border-slate-200 hover:border-emerald-500 hover:bg-emerald-50/40 rounded-[1.5rem] flex flex-col items-center justify-center text-slate-400 hover:text-emerald-700 cursor-pointer group shadow-sm transition-all ${uploadingId === q.id ? 'opacity-50 pointer-events-none' : ''}`}
+                                                title="Click để dán ảnh từ Clipboard (Ctrl + V) hoặc kéo thả file ảnh vào đây"
+                                            >
+                                                {uploadingId === q.id ? <Loader2 className="animate-spin text-blue-500" size={32}/> : <ClipboardPaste size={30} className="group-hover:scale-110 transition-transform text-emerald-600"/>}
+                                                <span className="text-[9px] font-black uppercase mt-1.5 text-center px-2">
+                                                    {uploadingId === q.id ? 'Đang tải...' : 'Click dán ảnh (Ctrl+V)'}
+                                                </span>
+                                            </div>
+                                        )}
+                                    </div>
+                                    <div className="flex flex-col gap-3 flex-1">
+                                        <div className="flex flex-wrap items-center justify-between gap-2">
+                                            <div className="flex flex-wrap items-center gap-2">
+                                                <h4 className="font-black text-slate-800 text-xs uppercase tracking-tight">
+                                                    Đính kèm hình ảnh minh họa
+                                                </h4>
+                                                {hasUrl && !isImgBroken && (
+                                                    <span className="text-[9px] font-bold text-emerald-600 bg-emerald-50 px-2.5 py-0.5 rounded-full border border-emerald-200">
+                                                        ✓ Đã gán ảnh
+                                                    </span>
+                                                )}
+                                                {isImgBroken && (
+                                                    <span
+                                                        className="text-[9px] font-bold text-red-700 bg-red-50 px-2.5 py-0.5 rounded-full border border-red-200 max-w-[260px] truncate"
+                                                        title={q.imageUrl}
+                                                    >
+                                                        ⚠ Link ảnh lỗi: {q.imageUrl}
+                                                    </span>
+                                                )}
+                                            </div>
 
                                 {/* CHỌN KÊNH LƯU TRỮ ẢNH TRỰC TIẾP */}
                                 <div className="flex items-center gap-1 bg-white p-1 rounded-xl border border-slate-200 shadow-2xs">
@@ -877,8 +935,11 @@ const QuestionSection: React.FC<QuestionSectionProps> = ({
                                         <span>Lưu: {imageStorageConfig?.provider === 'supabase' ? 'Supabase' : imageStorageConfig?.provider === 'imgbb' ? 'ImgBB CDN' : 'Supabase Cloud ⚡ (Auto)'}</span>
                                     </button>
                                 )}
-                            </div>
-                        </div>
+                                        </div>
+                                    </div>
+                                </>
+                            );
+                        })()}
                     </div>
 
                     {type === 'mcq' && q.options && (
