@@ -19,7 +19,7 @@ import PdfImageExtractorModal from './PdfImageExtractorModal';
 import LatexHelperModal from './LatexHelperModal';
 import ImageStorageSettingsModal from './ImageStorageSettingsModal';
 import InsertImageModal from './InsertImageModal';
-import { extractTextFromDocx } from '../../services/docxExtractor';
+import { extractDocxWithImages, DocxExtractResult } from '../../services/docxExtractor';
 import { exportQuizToJson } from '../../services/quizExport';
 import { getImageStorageConfig, ImageStorageConfig, uploadQuizImageWithResult } from '../../services/storage';
 import { buildImageTag } from '../../services/imageUtils';
@@ -72,7 +72,7 @@ interface QuizEditorProps {
     orderIndex: number;
     setOrderIndex: React.Dispatch<React.SetStateAction<number>> | ((val: number) => void);
     onPdfExtract: (e: React.ChangeEvent<HTMLInputElement>, includeSolutions?: boolean) => void;
-    onTextExtract: (text: string, includeSolutions?: boolean) => void;
+    onTextExtract: (text: string, includeSolutions?: boolean, docxMeta?: DocxExtractResult) => void;
     onUploadImage: (qId: string, file: File, customProvider?: 'auto' | 'base64' | 'imgbb') => void;
     uploadingId: string | null;
     isAiLoading?: boolean;
@@ -414,7 +414,7 @@ const QuestionSection: React.FC<QuestionSectionProps> = ({
     const stripLabel = (text: string): string => {
         if (!text) return "";
         let cleaned = text.trim();
-        const labelRegex = /^(\*?[A-Za-z0-9][\.\)\/\-:\s]\s*)/g;
+        const labelRegex = /^(?:\*?[A-D][.)/:]\s+|\*?[A-D]\.(?=\$)|\*?[a-d][.)/:]\s+|\*?[1-9][.)]\s+)/;
         while (labelRegex.test(cleaned)) {
             cleaned = cleaned.replace(labelRegex, "").trim();
         }
@@ -1972,13 +1972,13 @@ export default function QuizEditor(props: QuizEditorProps) {
                 const arrayBuffer = event.target?.result as ArrayBuffer;
                 if (!arrayBuffer) return;
                 try {
-                    const extractedText = await extractTextFromDocx(arrayBuffer);
-                    if (!extractedText || !extractedText.trim()) {
-                        alert("Không thể đọc được văn bản trong file Word này. Vui lòng kiểm tra lại nội dung file.");
+                    const docxResult = await extractDocxWithImages(arrayBuffer);
+                    if ((!docxResult.text || !docxResult.text.trim()) && docxResult.images.length === 0) {
+                        alert("Không thể đọc được nội dung trong file Word này. Vui lòng kiểm tra lại file.");
                         return;
                     }
-                    // Tự động chuyển văn bản vừa trích xuất từ DOCX cho AI bóc tách theo chế độ đã chọn
-                    props.onTextExtract(extractedText, extractMode === 'full');
+                    // Chuyển văn bản (kèm đánh dấu vị trí ảnh) và danh sách ảnh thật cho trình bóc tách xử lý
+                    props.onTextExtract(docxResult.text, extractMode === 'full', docxResult);
                 } catch (err: any) {
                     alert("Lỗi khi đọc file Word (.docx): " + (err.message || "Định dạng không được hỗ trợ"));
                 }
