@@ -400,6 +400,9 @@ export default function QuizPreviewModal({ quiz, onClose, isAdmin = true }: Quiz
                     td, th { 
                         vertical-align: top; 
                     }
+                    .whitespace-pre-wrap {
+                        white-space: pre-wrap;
+                    }
                 </style>
             </head>
             <body>

@@ -1,7 +1,7 @@
 
 import React, { useState, useEffect } from 'react';
 import { Result, Quiz, Grade, Chapter, User as UserType } from '../../types';
-import { Search, BarChart3, Eraser, Trash2, List, Eye, User, FileText, Filter, ShieldAlert, Sparkles, Loader2, CheckCircle2, AlertCircle, ChevronDown, RefreshCw, Clock, Medal } from 'lucide-react';
+import { Search, BarChart3, Eraser, Trash2, List, Eye, User, FileText, Filter, ShieldAlert, Sparkles, Loader2, CheckCircle2, AlertCircle, ChevronDown, RefreshCw, Clock, Medal, Activity } from 'lucide-react';
 import { format, isAfter } from 'date-fns';
 import { updateResultCode, deleteResult } from '../../services/storage';
 
@@ -26,6 +26,7 @@ interface ResultsBoardProps {
     totalCount: number;
     onLoadMore: () => void | Promise<void>;
     isMoreLoading: boolean;
+    onOpenCTTAnalysis?: (quizId: string) => void;
 }
 
 const PAGE_SIZE = 20;
@@ -35,7 +36,7 @@ export default function ResultsBoard({
     rChapterFilter, setRChapterFilter, rQuizFilter, setRQuizFilter,
     rSearch, setRSearch,
     onClearCache, onRefresh, onViewHistory, onDeleteResult, onImportCsv,
-    totalCount, onLoadMore, isMoreLoading
+    totalCount, onLoadMore, isMoreLoading, onOpenCTTAnalysis
 }: ResultsBoardProps) {
     const [isFixing, setIsFixing] = useState(false);
     const [fixReport, setFixReport] = useState<{updated: number, deleted: number} | null>(null);
@@ -193,10 +194,19 @@ export default function ResultsBoard({
                             </div>
                         </div>
                     </div>
-                    <div className="flex gap-3">
+                    <div className="flex flex-wrap gap-3">
                         {selectedGroups.length > 0 && (
                             <button onClick={handleBulkDelete} className="flex items-center gap-2 px-5 py-3 bg-red-600 text-white rounded-2xl hover:bg-black transition-all text-[10px] font-black uppercase shadow-xl">
                                 <Trash2 size={14}/> Xóa Đã Chọn ({selectedGroups.length})
+                            </button>
+                        )}
+                        {onOpenCTTAnalysis && (
+                            <button
+                                onClick={() => onOpenCTTAnalysis(rQuizFilter !== 'all' ? rQuizFilter : '')}
+                                className="flex items-center gap-2 px-5 py-3 bg-emerald-50 text-emerald-700 border border-emerald-200 rounded-2xl hover:bg-emerald-600 hover:text-white transition-all text-[10px] font-black uppercase"
+                                title={rQuizFilter !== 'all' ? 'Phân tích độ khó câu hỏi của đề đang lọc' : 'Mở màn hình Phân tích đề (CTT)'}
+                            >
+                                <Activity size={14}/> {rQuizFilter !== 'all' ? 'Phân tích CTT đề này' : 'Phân tích CTT'}
                             </button>
                         )}
                         <button onClick={onRefresh} className="flex items-center gap-2 px-5 py-3 bg-slate-100 text-slate-600 border border-slate-200 rounded-2xl hover:bg-slate-900 hover:text-white transition-all text-[10px] font-black uppercase">

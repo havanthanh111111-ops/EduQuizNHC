@@ -113,6 +113,65 @@ export async function extractDocxWithImages(arrayBuffer: ArrayBuffer): Promise<D
     return matchedKey ? zip.file(matchedKey) : null;
   };
 
+const validateAndNormalizeImageBlob = async (
+  rawBlob: Blob,
+  mimeType: string,
+  fileName: string
+): Promise<{ blob: Blob; mimeType: string; fileName: string } | null> => {
+  if (typeof window === 'undefined' || typeof Image === 'undefined') {
+    return { blob: rawBlob, mimeType, fileName };
+  }
+
+  return new Promise((resolve) => {
+    const objectUrl = URL.createObjectURL(rawBlob);
+    const img = new Image();
+    img.onload = () => {
+      const w = img.naturalWidth || img.width;
+      const h = img.naturalHeight || img.height;
+      if (w <= 0 || h <= 0) {
+        URL.revokeObjectURL(objectUrl);
+        resolve(null);
+        return;
+      }
+
+      // Chuyển SVG/BMP sang PNG chuẩn để trình duyệt và kho lưu trữ hiển thị ổn định 100%
+      if (mimeType === 'image/svg+xml' || mimeType === 'image/bmp') {
+        try {
+          const canvas = document.createElement('canvas');
+          canvas.width = w;
+          canvas.height = h;
+          const ctx = canvas.getContext('2d');
+          if (ctx) {
+            ctx.fillStyle = '#FFFFFF';
+            ctx.fillRect(0, 0, w, h);
+            ctx.drawImage(img, 0, 0, w, h);
+            canvas.toBlob((pngBlob) => {
+              URL.revokeObjectURL(objectUrl);
+              if (pngBlob && pngBlob.size > 0) {
+                const pngName = fileName.replace(/\.[^.]+$/, '.png');
+                resolve({ blob: pngBlob, mimeType: 'image/png', fileName: pngName });
+              } else {
+                resolve({ blob: rawBlob, mimeType, fileName });
+              }
+            }, 'image/png');
+            return;
+          }
+        } catch {
+          // Fallback giữ blob gốc nếu canvas bị chặn
+        }
+      }
+
+      URL.revokeObjectURL(objectUrl);
+      resolve({ blob: rawBlob, mimeType, fileName });
+    };
+    img.onerror = () => {
+      URL.revokeObjectURL(objectUrl);
+      resolve(null);
+    };
+    img.src = objectUrl;
+  });
+};
+
   const resolveImageToken = async (rId: string): Promise<string | null> => {
     if (!rId) return null;
     const targetPath = relsMap.get(rId);
@@ -120,14 +179,13 @@ export async function extractDocxWithImages(arrayBuffer: ArrayBuffer): Promise<D
 
     const existingToken = pathToToken.get(targetPath);
     if (existingToken) return existingToken;
+    if (skippedPaths.has(targetPath)) return null;
 
     const ext = (targetPath.split('.').pop() || '').toLowerCase();
     const mimeType = SUPPORTED_IMAGE_MIME[ext];
     if (!mimeType) {
-      if (!skippedPaths.has(targetPath)) {
-        skippedPaths.add(targetPath);
-        skippedUnsupportedCount++;
-      }
+      skippedPaths.add(targetPath);
+      skippedUnsupportedCount++;
       return null;
     }
 
@@ -135,12 +193,23 @@ export async function extractDocxWithImages(arrayBuffer: ArrayBuffer): Promise<D
     if (!mediaFile) return null;
 
     const ab = await mediaFile.async('arraybuffer');
-    const blob = new Blob([ab], { type: mimeType });
-    const token = `[[DOCX_IMG_${images.length + 1}]]`;
-    const fileName = targetPath.split('/').pop() || `docx_image_${images.length + 1}.${ext}`;
+    const rawBlob = new Blob([ab], { type: mimeType });
+    const rawFileName = targetPath.split('/').pop() || `docx_image_${images.length + 1}.${ext}`;
+    const validated = await validateAndNormalizeImageBlob(rawBlob, mimeType, rawFileName);
+    if (!validated) {
+      skippedPaths.add(targetPath);
+      skippedUnsupportedCount++;
+      return null;
+    }
 
+    const token = `[[DOCX_IMG_${images.length + 1}]]`;
     pathToToken.set(targetPath, token);
-    images.push({ token, fileName, mimeType, blob });
+    images.push({
+      token,
+      fileName: validated.fileName,
+      mimeType: validated.mimeType,
+      blob: validated.blob,
+    });
     return token;
   };
 
@@ -163,7 +232,35 @@ export async function extractDocxWithImages(arrayBuffer: ArrayBuffer): Promise<D
     const el = node as Element;
     const local = (el.localName || el.nodeName.split(':').pop() || '').toLowerCase();
 
-    // Bỏ qua mc:Fallback để không nhân đôi ảnh/chữ đã có trong mc:Choice
+    // Với mc:AlternateContent: ưu tiên mc:Choice, chỉ lấy ảnh từ mc:Fallback nếu mc:Choice không có ảnh nào
+    if (local === 'alternatecontent') {
+      let choiceOut = '';
+      let fallbackEl: Element | null = null;
+      for (let i = 0; i < el.childNodes.length; i++) {
+        const child = el.childNodes[i];
+        if (child.nodeType !== 1) continue;
+        const cLocal = ((child as Element).localName || (child as Element).nodeName.split(':').pop() || '').toLowerCase();
+        if (cLocal === 'choice') {
+          for (let j = 0; j < child.childNodes.length; j++) {
+            choiceOut += await walkParagraphNode(child.childNodes[j]);
+          }
+        } else if (cLocal === 'fallback') {
+          fallbackEl = child as Element;
+        }
+      }
+      if (!/\[\[DOCX_IMG_\d+\]\]/.test(choiceOut) && fallbackEl) {
+        let fbOut = '';
+        for (let j = 0; j < fallbackEl.childNodes.length; j++) {
+          fbOut += await walkParagraphNode(fallbackEl.childNodes[j]);
+        }
+        if (/\[\[DOCX_IMG_\d+\]\]/.test(fbOut)) {
+          return choiceOut ? `${choiceOut}\n${fbOut}` : fbOut;
+        }
+      }
+      return choiceOut;
+    }
+
+    // Bỏ qua mc:Fallback đứng riêng lẻ để không nhân đôi ảnh/chữ đã có trong mc:Choice
     if (local === 'fallback') return '';
 
     if (local === 'p') {
@@ -232,6 +329,12 @@ export async function extractTextFromDocx(arrayBuffer: ArrayBuffer): Promise<str
 }
 
 const DOCX_TOKEN_REGEX = /\[\[DOCX_IMG_\d+\]\]/g;
+const LOOSE_DOCX_TOKEN_REGEX = /\[{1,2}\s*DOCX[_\s-]IMG[_\s-]*0*(\d+)\s*\]{1,2}|\bDOCX_IMG_0*(\d+)\b/gi;
+
+const normalizeDocxTokensInString = (val: string): string => {
+  if (!val) return '';
+  return val.replace(LOOSE_DOCX_TOKEN_REGEX, (_m, n1, n2) => `[[DOCX_IMG_${parseInt(n1 || n2, 10)}]]`);
+};
 
 const cleanTokenWhitespace = (val: string): string => {
   return val
@@ -321,7 +424,8 @@ export async function attachDocxImagesToQuestions(
   ): { value: string | undefined; promotedUrl?: string } => {
     if (!rawVal) return { value: rawVal };
     let nextImageUrl = currentImageUrl;
-    const replaced = rawVal.replace(DOCX_TOKEN_REGEX, (token) => {
+    const normalizedVal = normalizeDocxTokensInString(rawVal);
+    const replaced = normalizedVal.replace(DOCX_TOKEN_REGEX, (token) => {
       const url = tokenToUrl.get(token);
       if (!url) return '';
       usedTokens.add(token);
@@ -340,7 +444,7 @@ export async function attachDocxImagesToQuestions(
 
   // 2. Thay thế trực tiếp các token [[DOCX_IMG_N]] mà AI giữ lại
   const updatedQuestions: Question[] = questions.map((q) => {
-    let imageUrl = q.imageUrl ? q.imageUrl.trim() : undefined;
+    let imageUrl = q.imageUrl ? normalizeDocxTokensInString(q.imageUrl.trim()) : undefined;
 
     if (imageUrl) {
       const tokenMatch = imageUrl.match(/\[\[DOCX_IMG_\d+\]\]/);
@@ -371,7 +475,7 @@ export async function attachDocxImagesToQuestions(
       return { ...sq, text: sqRes.value || '' };
     });
 
-    const options = q.options?.map((opt) => cleanTokenWhitespace(opt.replace(DOCX_TOKEN_REGEX, '')));
+    const options = q.options?.map((opt) => cleanTokenWhitespace(normalizeDocxTokensInString(opt).replace(DOCX_TOKEN_REGEX, '')));
 
     return {
       ...q,

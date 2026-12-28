@@ -397,9 +397,18 @@ export default function MatrixQuizGenerator({
                 return;
             }
 
-            const balancedQuestions = finalQuestions.map(q => ({
+            const typeOrder: Record<string, number> = { mcq: 0, 'group-tf': 1, short: 2 };
+            const orderedFinalQuestions = finalQuestions
+                .map((q, idx) => ({ q, idx }))
+                .sort((a, b) => {
+                    const diff = (typeOrder[a.q.type] ?? 3) - (typeOrder[b.q.type] ?? 3);
+                    return diff !== 0 ? diff : a.idx - b.idx;
+                })
+                .map(item => item.q);
+
+            const balancedQuestions = orderedFinalQuestions.map(q => ({
                 ...q,
-                points: Number((10 / finalQuestions.length).toFixed(2))
+                points: Number((10 / orderedFinalQuestions.length).toFixed(2))
             }));
 
             setIsGenerating(false);

@@ -1,4 +1,55 @@
-import { Quiz } from '../types';
+import { Question, Quiz } from '../types';
+
+const SECTION_ORDER: Record<string, number> = {
+    mcq: 0,
+    'group-tf': 1,
+    short: 2
+};
+
+const sortQuestionsBySection = (questions: Question[]): Question[] => {
+    return questions
+        .map((q, idx) => ({ q, idx }))
+        .sort((a, b) => {
+            const orderA = SECTION_ORDER[a.q.type] ?? 3;
+            const orderB = SECTION_ORDER[b.q.type] ?? 3;
+            if (orderA !== orderB) return orderA - orderB;
+            return a.idx - b.idx;
+        })
+        .map(item => item.q);
+};
+
+const normalizeHtmlBreaks = (value?: string): string | undefined => {
+    if (typeof value !== 'string') return value;
+    return value.replace(/<br\s*\/?>/gi, '\n');
+};
+
+const normalizePoints = (points: any, type: string): number => {
+    const num = typeof points === 'number' ? points : parseFloat(String(points ?? ''));
+    if (!isNaN(num) && isFinite(num) && num > 0) return num;
+    return type === 'group-tf' ? 1.0 : 0.25;
+};
+
+const buildCleanExportQuestion = (q: Question, idx: number, quiz: Quiz) => ({
+    id: q.id,
+    index: idx + 1,
+    type: q.type,
+    level: q.level || undefined,
+    context: q.context ? normalizeHtmlBreaks(q.context) : undefined,
+    text: normalizeHtmlBreaks(q.text) || '',
+    options: q.type === 'mcq' ? (q.options || []).map(opt => normalizeHtmlBreaks(opt) || '') : undefined,
+    correctAnswer: q.correctAnswer ? normalizeHtmlBreaks(q.correctAnswer) : undefined,
+    subQuestions: q.type === 'group-tf' ? (q.subQuestions || []).map((sq) => ({
+        id: sq.id,
+        text: normalizeHtmlBreaks(sq.text) || '',
+        level: sq.level || undefined,
+        correctAnswer: sq.correctAnswer
+    })) : undefined,
+    solution: q.solution ? normalizeHtmlBreaks(q.solution) : undefined,
+    points: normalizePoints(q.points, q.type),
+    imageUrl: q.imageUrl || undefined,
+    chapterId: q.chapterId || undefined,
+    chapterName: q.chapterName || (quiz.category && quiz.category !== 'KTGK' && quiz.category !== 'KTTX' ? quiz.category : undefined) || undefined
+});
 
 /**
  * Tải file JSON xuống máy người dùng
@@ -24,6 +75,7 @@ export const downloadJsonFile = (data: any, filename: string) => {
  * Xuất 1 đề thi thành file JSON chuẩn định dạng
  */
 export const exportQuizToJson = (quiz: Quiz) => {
+    const orderedQuestions = sortQuestionsBySection(quiz.questions || []);
     const cleanQuizData = {
         id: quiz.id,
         title: quiz.title,
@@ -39,28 +91,8 @@ export const exportQuizToJson = (quiz: Quiz) => {
         assignedClassIds: quiz.assignedClassIds || [],
         startTime: quiz.startTime || '',
         endTime: quiz.endTime || '',
-        questionCount: quiz.questions?.length || quiz.questionCount || 0,
-        questions: (quiz.questions || []).map((q, idx) => ({
-            id: q.id,
-            index: idx + 1,
-            type: q.type,
-            level: q.level || undefined,
-            context: q.context || undefined,
-            text: q.text,
-            options: q.type === 'mcq' ? (q.options || []) : undefined,
-            correctAnswer: q.correctAnswer || undefined,
-            subQuestions: q.type === 'group-tf' ? (q.subQuestions || []).map((sq, sidx) => ({
-                id: sq.id,
-                text: sq.text,
-                level: sq.level || undefined,
-                correctAnswer: sq.correctAnswer
-            })) : undefined,
-            solution: q.solution || undefined,
-            points: q.points || (q.type === 'mcq' ? 0.25 : 1.0),
-            imageUrl: q.imageUrl || undefined,
-            chapterId: q.chapterId || undefined,
-            chapterName: q.chapterName || (quiz.category && quiz.category !== 'KTGK' && quiz.category !== 'KTTX' ? quiz.category : undefined) || undefined
-        })),
+        questionCount: orderedQuestions.length || quiz.questionCount || 0,
+        questions: orderedQuestions.map((q, idx) => buildCleanExportQuestion(q, idx, quiz)),
         createdAt: quiz.createdAt || new Date().toISOString()
     };
 
@@ -76,39 +108,27 @@ export const exportQuizzesBatchToJson = (quizzes: Quiz[], packageTitle: string =
         packageTitle,
         exportedAt: new Date().toISOString(),
         totalQuizzes: quizzes.length,
-        quizzes: quizzes.map(quiz => ({
-            id: quiz.id,
-            title: quiz.title,
-            grade: quiz.grade,
-            type: quiz.type,
-            category: quiz.category || '',
-            durationMinutes: quiz.durationMinutes || 45,
-            orderIndex: quiz.orderIndex || 0,
-            isPublished: quiz.isPublished ?? true,
-            isMonitored: quiz.isMonitored ?? false,
-            isUnlisted: quiz.isUnlisted ?? false,
-            targetType: quiz.targetType || 'all',
-            assignedClassIds: quiz.assignedClassIds || [],
-            startTime: quiz.startTime || '',
-            endTime: quiz.endTime || '',
-            questionCount: quiz.questions?.length || quiz.questionCount || 0,
-            questions: (quiz.questions || []).map((q, idx) => ({
-                id: q.id,
-                index: idx + 1,
-                type: q.type,
-                level: q.level || undefined,
-                context: q.context || undefined,
-                text: q.text,
-                options: q.type === 'mcq' ? (q.options || []) : undefined,
-                correctAnswer: q.correctAnswer || undefined,
-                subQuestions: q.type === 'group-tf' ? (q.subQuestions || []) : undefined,
-                solution: q.solution || undefined,
-                points: q.points || (q.type === 'mcq' ? 0.25 : 1.0),
-                imageUrl: q.imageUrl || undefined,
-                chapterId: q.chapterId || undefined,
-                chapterName: q.chapterName || (quiz.category && quiz.category !== 'KTGK' && quiz.category !== 'KTTX' ? quiz.category : undefined) || undefined
-            }))
-        }))
+        quizzes: quizzes.map(quiz => {
+            const orderedQuestions = sortQuestionsBySection(quiz.questions || []);
+            return {
+                id: quiz.id,
+                title: quiz.title,
+                grade: quiz.grade,
+                type: quiz.type,
+                category: quiz.category || '',
+                durationMinutes: quiz.durationMinutes || 45,
+                orderIndex: quiz.orderIndex || 0,
+                isPublished: quiz.isPublished ?? true,
+                isMonitored: quiz.isMonitored ?? false,
+                isUnlisted: quiz.isUnlisted ?? false,
+                targetType: quiz.targetType || 'all',
+                assignedClassIds: quiz.assignedClassIds || [],
+                startTime: quiz.startTime || '',
+                endTime: quiz.endTime || '',
+                questionCount: orderedQuestions.length || quiz.questionCount || 0,
+                questions: orderedQuestions.map((q, idx) => buildCleanExportQuestion(q, idx, quiz))
+            };
+        })
     };
 
     downloadJsonFile(cleanPackage, packageTitle);

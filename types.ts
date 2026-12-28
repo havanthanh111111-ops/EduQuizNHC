@@ -66,6 +66,14 @@ export interface SubQuestion {
   level?: QuestionLevel;
 }
 
+export interface CTTQuestionStats {
+  p: number; // Độ khó (0..1)
+  d: number; // Độ phân cách ( -1..1 )
+  sampleSize: number; // Số bài thi đã phân tích (N)
+  updatedAt: string;
+  quizTitle?: string;
+}
+
 export interface Question {
   id: string;
   bankOriginId?: string; // ID gốc của câu hỏi trong Ngân hàng (nếu được lấy từ Ngân hàng)
@@ -87,6 +95,7 @@ export interface Question {
   keyConcept?: string; // Khung kiến thức trọng tâm / công thức cốt lõi (hỗ trợ KaTeX)
   lessonUrl?: string; // Link bài học Vercel/HTML (VD: https://hethonghoctap-nhc.vercel.app/student?subject=10&node=g10-1780405969910)
   lessonTitle?: string; // Tên bài học liên quan (VD: "Bài 13: Tổng hợp và phân tích lực")
+  cttStats?: CTTQuestionStats; // Chỉ số đánh giá câu hỏi thực nghiệm (CTT)
 }
 
 export interface Quiz {

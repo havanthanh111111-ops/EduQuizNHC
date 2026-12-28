@@ -41,9 +41,5 @@ export default defineConfig(({ mode }) => {
       strictPort: true,
       allowedHosts: true,
     },
-    define: {
-      'process.env.API_KEY': JSON.stringify(apiKey),
-      'process.env.GEMINI_API_KEY': JSON.stringify(apiKey),
-    }
   }
 })

@@ -2183,6 +2183,69 @@ export const saveBankQuestion = async (q: Question): Promise<void> => {
     }
 };
 
+export const syncQuizCTTStatsToBank = async (quiz: Quiz): Promise<{ updated: number; added: number }> => {
+    if (!supabase || !quiz?.questions?.length) return { updated: 0, added: 0 };
+    try {
+        const existing = await getBankQuestions('all', true);
+        const existingById = new Map<string, Question>();
+        const existingByFp = new Map<string, Question>();
+        existing.forEach(bq => {
+            if (bq.id) existingById.set(bq.id, bq);
+            existingByFp.set(getQuestionFingerprint(bq), bq);
+        });
+
+        const toUpsert: Question[] = [];
+        let updated = 0;
+        let added = 0;
+
+        for (const q of quiz.questions) {
+            if (!q.cttStats) continue;
+            const byId = (q.bankOriginId && existingById.get(q.bankOriginId)) || (q.id && existingById.get(q.id));
+            const byFp = existingByFp.get(getQuestionFingerprint(q));
+            const target = byId || byFp;
+
+            if (target) {
+                const enriched: Question = {
+                    ...target,
+                    level: q.level || target.level,
+                    cttStats: q.cttStats,
+                    chapterName: q.chapterName || target.chapterName || quiz.category,
+                    quizTitle: target.quizTitle || quiz.title,
+                    quizGrade: target.quizGrade || quiz.grade,
+                };
+                toUpsert.push(enriched);
+                updated++;
+            } else {
+                const finalId = q.id || uuidv4();
+                const newBankQ: Question = {
+                    ...q,
+                    id: finalId,
+                    chapterName: q.chapterName || quiz.category,
+                    quizTitle: quiz.title,
+                    quizGrade: quiz.grade,
+                    quizCategory: q.chapterName || quiz.category,
+                };
+                toUpsert.push(newBankQ);
+                added++;
+            }
+        }
+
+        if (toUpsert.length > 0) {
+            const chunkSize = 50;
+            for (let i = 0; i < toUpsert.length; i += chunkSize) {
+                const chunk = toUpsert.slice(i, i + chunkSize);
+                await supabase.from('bank_questions').upsert(chunk.map(item => ({ id: item.id, data: item })));
+            }
+            invalidateCache('bank_questions');
+        }
+
+        return { updated, added };
+    } catch (e) {
+        console.warn("Lỗi đồng bộ chỉ số CTT sang Ngân hàng:", e);
+        return { updated: 0, added: 0 };
+    }
+};
+
 export const deleteBankQuestion = async (id: string): Promise<boolean> => {
     if (!supabase) return false;
     try {

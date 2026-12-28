@@ -901,17 +901,26 @@ export function parseTextWithMath(
         .replace(/\\pm(?:\{\})?/g, '±')
         .replace(/\\approx(?:\{\})?/g, '≈');
 
-      runs.push(
-        new TextRun({
-          text: cleanPart,
-          font: 'Times New Roman',
-          size: options?.size || 23, // 11.5pt
-          bold: options?.bold || false,
-          italics: options?.italics || false,
-          color: options?.color || '000000',
-          underline: options?.underline ? {} : undefined,
-        })
-      );
+      const normalizedBreakPart = cleanPart
+        .replace(/<br\s*\/?>\r?\n/gi, '\n')
+        .replace(/\r?\n<br\s*\/?>/gi, '\n')
+        .replace(/<br\s*\/?>/gi, '\n');
+
+      const lines = normalizedBreakPart.split(/\r?\n/);
+      lines.forEach((line, lineIdx) => {
+        runs.push(
+          new TextRun({
+            text: line,
+            break: lineIdx > 0 ? 1 : undefined,
+            font: 'Times New Roman',
+            size: options?.size || 23, // 11.5pt
+            bold: options?.bold || false,
+            italics: options?.italics || false,
+            color: options?.color || '000000',
+            underline: options?.underline ? {} : undefined,
+          })
+        );
+      });
     }
   }
 

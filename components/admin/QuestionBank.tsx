@@ -43,7 +43,7 @@ const PAGE_SIZE = 40;
 const stripLabel = (text: string): string => {
     if (!text) return "";
     let cleaned = text.trim();
-    const labelRegex = /^(\*?[A-Za-z0-9][\.\)\/\-:\s]\s*)/g;
+    const labelRegex = /^(?:\*?[A-D][.)/:]\s+|\*?[A-D]\.(?=\$)|\*?[a-d][.)/:]\s+|\*?[1-9][.)]\s+)/;
     while (labelRegex.test(cleaned)) {
         cleaned = cleaned.replace(labelRegex, "").trim();
     }
@@ -1109,6 +1109,20 @@ export default function QuestionBank({
                                         {imgUrl && (
                                             <span className="flex items-center gap-1 text-[8px] text-emerald-700 font-black uppercase bg-emerald-50 px-2 py-0.5 rounded border border-emerald-200">
                                                 <ImageIcon size={10}/> Có hình ảnh
+                                            </span>
+                                        )}
+                                        {bq.cttStats && (
+                                            <span
+                                                className={`text-[9px] font-bold px-2 py-0.5 rounded border tabular-nums ${
+                                                    bq.cttStats.d < 0
+                                                        ? 'bg-rose-50 text-rose-700 border-rose-200'
+                                                        : bq.cttStats.d < 0.2
+                                                        ? 'bg-amber-50 text-amber-700 border-amber-200'
+                                                        : 'bg-emerald-50 text-emerald-700 border-emerald-200'
+                                                }`}
+                                                title={`Chỉ số CTT thực nghiệm (${bq.cttStats.sampleSize} bài${bq.cttStats.quizTitle ? ` - ${bq.cttStats.quizTitle}` : ''})`}
+                                            >
+                                                CTT: p={bq.cttStats.p.toFixed(2)} · D={bq.cttStats.d >= 0 ? `+${bq.cttStats.d.toFixed(2)}` : bq.cttStats.d.toFixed(2)} (N={bq.cttStats.sampleSize})
                                             </span>
                                         )}
                                     </div>

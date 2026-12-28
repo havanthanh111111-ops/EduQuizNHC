@@ -43,6 +43,7 @@ import QuestionBank from './QuestionBank';
 import AIRenderer from './AIRenderer';
 import ClassManager from './ClassManager';
 import QuestionReviewBoard from './QuestionReviewBoard';
+import CTTAnalysisBoard from './CTTAnalysisBoard';
 import BankQuestionModal from './BankQuestionModal';
 import StudentModal from './StudentModal';
 import StudentDetailModal from './StudentDetailModal';
@@ -50,9 +51,9 @@ import ResultHistoryModal from './ResultHistoryModal';
 import ResultDetailModal from './ResultDetailModal';
 import QuizPreviewModal from './QuizPreviewModal';
 import SyncBankModal from './SyncBankModal';
-import { Presentation, Tv, Pencil } from 'lucide-react';
+import { Presentation, Tv, Pencil, Activity } from 'lucide-react';
 
-type AdminTab = 'quizzes' | 'classes' | 'students' | 'results' | 'monitor' | 'chapters' | 'lessons' | 'bank' | 'ai' | 'review';
+type AdminTab = 'quizzes' | 'classes' | 'students' | 'results' | 'ctt' | 'monitor' | 'chapters' | 'lessons' | 'bank' | 'ai' | 'review';
 
 const SESSION_KEY_QUIZ_FILTERS = 'eduquiz_admin_quiz_filters_v6';
 
@@ -88,6 +89,7 @@ const getInitialQuizFilters = () => {
 export default function AdminDashboard() {
   const [activeTab, setActiveTab] = useState<AdminTab>('quizzes');
   const [activeReviewQuizId, setActiveReviewQuizId] = useState<string | null>(null);
+  const [activeCttQuizId, setActiveCttQuizId] = useState<string | null>(null);
   const [isDataLoading, setIsDataLoading] = useState(false);
   const [isSyncing, setIsSyncing] = useState(false);
   const [isSyncBankModalOpen, setIsSyncBankModalOpen] = useState(false);
@@ -386,6 +388,19 @@ export default function AdminDashboard() {
         ]);
         if (l) setLessons(l);
         if (c) setChapters(c);
+      } else if (tab === 'ctt') {
+        const hasQuizzes = quizzesRef.current.length > 0;
+        const hasClasses = classesRef.current.length > 0;
+        if (!forceRefresh && hasQuizzes && hasClasses) {
+          setIsDataLoading(false);
+          return;
+        }
+        const [q, cls] = await Promise.all([
+          (forceRefresh || !hasQuizzes) ? getQuizzesMetadata('all', forceRefresh) : Promise.resolve(null),
+          (forceRefresh || !hasClasses) ? getClasses(forceRefresh) : Promise.resolve(null)
+        ]);
+        if (q) setQuizzes(q);
+        if (cls) setClasses(cls);
       }
     } catch (e) {
       console.error("Lỗi tải dữ liệu tab:", tab, e);
@@ -1599,6 +1614,7 @@ export default function AdminDashboard() {
             { id: 'ai', icon: Sparkles, label: 'AI Soạn đề' },
             { id: 'students', icon: Users, label: 'Học sinh' },
             { id: 'results', icon: BarChart3, label: 'Bảng điểm' },
+            { id: 'ctt', icon: Activity, label: 'Phân tích CTT' },
             { id: 'monitor', icon: ShieldAlert, label: 'Giám sát' },
             { id: 'chapters', icon: FolderTree, label: 'Chương' },
             { id: 'lessons', icon: BookOpen, label: 'Bài học & Link' },
@@ -1758,6 +1774,10 @@ export default function AdminDashboard() {
                       setActiveReviewQuizId(quizId);
                       setActiveTab('review');
                     }}
+                    onOpenCTTAnalysis={(quizId) => {
+                      setActiveCttQuizId(quizId);
+                      setActiveTab('ctt');
+                    }}
                     qAcademicYearFilter={qAcademicYearFilter} setQAcademicYearFilter={setQAcademicYearFilter}
                     qSearch={qSearch} setQSearch={setQSearch} qGradeFilter={qGradeFilter} setQGradeFilter={setQGradeFilter}
                     qChapterFilter={qChapterFilter} setQChapterFilter={setQChapterFilter}
@@ -1882,8 +1902,25 @@ export default function AdminDashboard() {
                     totalCount={resultsTotal}
                     onLoadMore={handleLoadMoreResults}
                     isMoreLoading={isDataLoading}
+                    onOpenCTTAnalysis={(quizId) => {
+                      setActiveCttQuizId(quizId || null);
+                      setActiveTab('ctt');
+                    }}
                 />
              </div>
+          )}
+
+          {activeTab === 'ctt' && (
+            <CTTAnalysisBoard
+              quizzes={quizzes}
+              classes={classes}
+              initialQuizId={activeCttQuizId}
+              onEditQuiz={handleEditQuiz}
+              onQuizUpdated={(updated) => {
+                setQuizzes(prev => prev.map(q => (q.id === updated.id ? { ...q, ...updated, questions: [] } : q)));
+              }}
+              onClose={() => setActiveTab('quizzes')}
+            />
           )}
 
           {activeTab === 'monitor' && <ExamMonitor />}
