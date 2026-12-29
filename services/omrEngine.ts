@@ -269,15 +269,15 @@ const findMarkerCandidates = (
     const r = data[idx], g = data[idx + 1], b = data[idx + 2];
     const maxC = Math.max(r, g, b);
     const minC = Math.min(r, g, b);
-    if (maxC - minC > 60) return false;
+    if (maxC - minC > 72) return false;
     const lum = 0.299 * r + 0.587 * g + 0.114 * b;
     const bg = bgSmooth[Math.floor(gy / blk) * bwGrid + Math.floor(gx / blk)];
-    return bg >= 50 && lum < bg * 0.74 && bg - lum >= 20;
+    return bg >= 48 && lum < bg * 0.76 && bg - lum >= 18;
   };
 
   const visited = new Uint8Array(gw * gh);
-  const minArea = Math.max(18, Math.round(w * h * 0.00004));
-  const maxArea = Math.round(w * h * 0.0032);
+  const minArea = Math.max(14, Math.round(w * h * 0.000025));
+  const maxArea = Math.round(w * h * 0.0035);
   const candidates: MarkerCandidate[] = [];
   const stackX: number[] = [];
   const stackY: number[] = [];
@@ -328,11 +328,11 @@ const findMarkerCandidates = (
       if (cnt < minArea || cnt > maxArea) continue;
       const bw = maxX - minX + 1;
       const bh = maxY - minY + 1;
-      if (bw < 5 || bh < 5) continue;
+      if (bw < 4 || bh < 4) continue;
 
       const aspect = Math.max(bw, bh) / Math.max(1, Math.min(bw, bh));
       const fill = cnt / (bw * bh);
-      if (aspect > 4.8 || fill < 0.45) continue;
+      if (aspect > 4.8 || fill < 0.44) continue;
 
       const ax0 = x0 + minX;
       const ax1 = x0 + maxX;
@@ -352,8 +352,8 @@ const findMarkerCandidates = (
       const centerLum = cLumSum / Math.max(1, cLumN);
 
       // Kiểm tra độ tương phản của 4 dải giấy bao quanh cụm (loại bỏ bàn tối & viền ngoài)
-      const padIn = 3;
-      const padOut = Math.max(8, Math.round(Math.max(bw, bh) * 0.55));
+      const padIn = 2;
+      const padOut = Math.max(7, Math.round(Math.max(bw, bh) * 0.55));
       const avgStrip = (sxA: number, syA: number, sxB: number, syB: number) => {
         const pxA = Math.max(0, sxA);
         const pyA = Math.max(0, syA);
@@ -379,10 +379,10 @@ const findMarkerCandidates = (
       const secondMinSide = sides[1];
       const avgRing = (topR + botR + leftR + rightR) / 4;
 
-      if (avgRing - centerLum < 20 || secondMinSide < centerLum * 1.22) continue;
+      if (avgRing - centerLum < 18 || secondMinSide < centerLum * 1.2) continue;
 
-      const isSquareLike = aspect <= 2.2 && fill >= 0.58;
-      if (isSquareLike && minSide < centerLum * 1.18) continue;
+      const isSquareLike = aspect <= 2.3 && fill >= 0.55;
+      if (isSquareLike && minSide < centerLum * 1.15) continue;
 
       candidates.push({
         cx: (x0 + sumX / cnt) / w,
@@ -412,7 +412,7 @@ const findMarkerCandidates = (
     return score(b) - score(a);
   });
 
-  return candidates.slice(0, 10);
+  return candidates.slice(0, 12);
 };
 
 export const detectSheetCorners = (
@@ -420,12 +420,20 @@ export const detectSheetCorners = (
   template: OMRTemplateType | 'auto'
 ): { corners: OMRCorners; templateUsed: OMRTemplateType; autoDetected: boolean } => {
   const { data, width: w, height: h } = imgData;
+  const isLandscape = w > h * 1.05;
 
-  // Vùng tìm kiếm rộng tới ~28% từ mỗi mép để bắt tốt ảnh chụp điện thoại có viền bàn
-  const tlCands = findMarkerCandidates(data, w, h, 0.005, 0.005, 0.30, 0.23);
-  const trCands = findMarkerCandidates(data, w, h, 0.70, 0.005, 0.995, 0.23);
-  const blCands = findMarkerCandidates(data, w, h, 0.005, 0.77, 0.30, 0.995);
-  const brCands = findMarkerCandidates(data, w, h, 0.70, 0.77, 0.995, 0.995);
+  // Vùng tìm kiếm rộng hỗ trợ cả ảnh dọc điện thoại lẫn khung camera 16:9 ngang
+  const xSplitL = isLandscape ? 0.44 : 0.34;
+  const xSplitR = isLandscape ? 0.56 : 0.66;
+  const ySplitT = isLandscape ? 0.28 : 0.26;
+  const ySplitB = isLandscape ? 0.72 : 0.74;
+  const minW = isLandscape ? 0.22 : 0.34;
+  const minH = 0.40;
+
+  const tlCands = findMarkerCandidates(data, w, h, 0.005, 0.005, xSplitL, ySplitT);
+  const trCands = findMarkerCandidates(data, w, h, xSplitR, 0.005, 0.995, ySplitT);
+  const blCands = findMarkerCandidates(data, w, h, 0.005, ySplitB, xSplitL, 0.995);
+  const brCands = findMarkerCandidates(data, w, h, xSplitR, ySplitB, 0.995, 0.995);
 
   const evaluateBestQuad = (
     targetTpl: OMRTemplateType
@@ -438,46 +446,53 @@ export const detectSheetCorners = (
     for (const tl of tlCands) {
       for (const tr of trCands) {
         const topW = tr.cx - tl.cx;
-        if (topW < 0.42) continue;
+        if (topW < minW) continue;
         for (const bl of blCands) {
           const leftH = bl.cy - tl.cy;
-          if (leftH < 0.45) continue;
+          if (leftH < minH) continue;
           for (const br of brCands) {
             const botW = br.cx - bl.cx;
             const rightH = br.cy - tr.cy;
-            if (botW < 0.42 || rightH < 0.45) continue;
+            if (botW < minW || rightH < minH) continue;
 
             const widthDiff = Math.abs(topW - botW) / Math.max(topW, botW);
             const heightDiff = Math.abs(leftH - rightH) / Math.max(leftH, rightH);
-            if (widthDiff > 0.26 || heightDiff > 0.26) continue;
+            if (widthDiff > 0.34 || heightDiff > 0.34) continue;
 
             const skewYDiff = Math.abs((tr.cy - tl.cy) - (br.cy - bl.cy));
-            if (skewYDiff > 0.14) continue;
+            if (skewYDiff > 0.18) continue;
 
             const avgWpx = ((topW + botW) * 0.5) * w;
             const avgHpx = ((leftH + rightH) * 0.5) * h;
             const pixelAspect = avgHpx / Math.max(1, avgWpx);
-            if (pixelAspect < 0.95 || pixelAspect > 1.95) continue;
+            if (pixelAspect < 0.88 || pixelAspect > 2.15) continue;
 
             const cnts = [tl.count, tr.count, bl.count, br.count];
             const minCnt = Math.min(...cnts);
             const maxCnt = Math.max(...cnts);
-            if (maxCnt / Math.max(1, minCnt) > 4.2) continue;
+            if (maxCnt / Math.max(1, minCnt) > 4.5) continue;
 
             // Kiểm tra tương thích hình học riêng của từng mẫu phiếu
             const skewXExpected = tr.cx - tl.cx - (br.cx - bl.cx);
             if (targetTpl === 'eduquiz_2025') {
-              // 4 ô vuông thẳng hàng 2 cạnh bên
               const allSquares = tl.isSquareLike && tr.isSquareLike && bl.isSquareLike && br.isSquareLike;
               if (!allSquares) continue;
-              if (Math.abs(skewXExpected) > 0.14) continue;
+              if (Math.abs(skewXExpected) > 0.18) continue;
             } else {
-              // Mẫu trường: BL thụt vào phải (~7% bề rộng), BR nâng cao hơn BL (~3.6% bề cao)
               const blInset = (bl.cx - tl.cx) / Math.max(0.1, topW);
               const brRaise = (bl.cy - br.cy) / Math.max(0.1, leftH);
-              if (blInset < 0.02 || blInset > 0.16) continue;
-              if (brRaise < 0.005 || brRaise > 0.09) continue;
+              if (blInset < 0.02 || blInset > 0.17) continue;
+              if (brRaise < 0.005 || brRaise > 0.10) continue;
             }
+
+            // So khớp kích thước chuẩn ô định vị (2.0% bề rộng tờ giấy) để không bao giờ chọn nhầm ô tô tròn nhỏ bên trong
+            const avgCnt = (tl.count + tr.count + bl.count + br.count) / 4;
+            const expectedMarkerArea = Math.pow(avgWpx * 0.021, 2);
+            const areaRatioToExpected = avgCnt / Math.max(10, expectedMarkerArea);
+            const markerSizeFit =
+              targetTpl === 'eduquiz_2025'
+                ? Math.max(0.35, 1 - Math.min(0.65, Math.abs(Math.log2(Math.max(0.25, areaRatioToExpected))) * 0.45))
+                : 1;
 
             const areaScore = ((topW + botW) * 0.5) * ((leftH + rightH) * 0.5);
             const sizeConsistency = minCnt / Math.max(1, maxCnt);
@@ -487,8 +502,8 @@ export const detectSheetCorners = (
               (tl.contrastRatio + tr.contrastRatio + bl.contrastRatio + br.contrastRatio) / 4
             );
             const targetAspect = targetTpl === 'eduquiz_2025' ? 1.414 : 1.36;
-            const aspectFit = Math.max(0.3, 1 - Math.abs(pixelAspect - targetAspect) * 0.7);
-            const rectFit = Math.max(0.3, 1 - widthDiff - heightDiff);
+            const aspectFit = Math.max(0.3, 1 - Math.abs(pixelAspect - targetAspect) * 0.65);
+            const rectFit = Math.max(0.3, 1 - (widthDiff + heightDiff) * 0.85);
 
             const totalScore =
               areaScore *
@@ -496,7 +511,8 @@ export const detectSheetCorners = (
               avgFill *
               avgContrast *
               aspectFit *
-              rectFit;
+              rectFit *
+              markerSizeFit;
 
             if (totalScore > bestScore) {
               bestScore = totalScore;
@@ -542,10 +558,28 @@ export const detectSheetCorners = (
   }
 
   // Dự phòng nếu 1 trong 4 góc bị ngón tay che hoặc cắt sát mép: suy đoán góc thứ 4 theo hình bình hành từ 3 góc tốt nhất
-  const bestTL = tlCands[0] ? { x: tlCands[0].cx, y: tlCands[0].cy } : null;
-  const bestTR = trCands[0] ? { x: trCands[0].cx, y: trCands[0].cy } : null;
-  const bestBL = blCands[0] ? { x: blCands[0].cx, y: blCands[0].cy } : null;
-  const bestBR = brCands[0] ? { x: brCands[0].cx, y: brCands[0].cy } : null;
+  const allFound = [...tlCands, ...trCands, ...blCands, ...brCands];
+  const refCounts = allFound.filter(c => c.isSquareLike).map(c => c.count).sort((a, b) => a - b);
+  const medianMarkerCnt = refCounts.length > 0 ? refCounts[Math.floor(refCounts.length / 2)] : 0;
+
+  const pickCornerBest = (list: MarkerCandidate[]): MarkerCandidate | null => {
+    if (list.length === 0) return null;
+    if (template === 'school_2025') return list[0];
+    const strong = list.find(
+      c => c.isSquareLike && (medianMarkerCnt <= 0 || c.count >= medianMarkerCnt * 0.4)
+    );
+    return strong || list.find(c => c.isSquareLike) || list[0];
+  };
+
+  const candTL = pickCornerBest(tlCands);
+  const candTR = pickCornerBest(trCands);
+  const candBL = pickCornerBest(blCands);
+  const candBR = pickCornerBest(brCands);
+
+  const bestTL = candTL ? { x: candTL.cx, y: candTL.cy } : null;
+  const bestTR = candTR ? { x: candTR.cx, y: candTR.cy } : null;
+  const bestBL = candBL ? { x: candBL.cx, y: candBL.cy } : null;
+  const bestBR = candBR ? { x: candBR.cx, y: candBR.cy } : null;
   const foundCount = [bestTL, bestTR, bestBL, bestBR].filter(Boolean).length;
 
   if (foundCount === 3) {
@@ -560,8 +594,13 @@ export const detectSheetCorners = (
       br: bestBR || clampPt({ x: bestTR!.x + (bestBL!.x - bestTL!.x), y: bestTR!.y + (bestBL!.y - bestTL!.y) }),
     };
     const topW = guessedCorners.tr.x - guessedCorners.tl.x;
+    const botW = guessedCorners.br.x - guessedCorners.bl.x;
     const leftH = guessedCorners.bl.y - guessedCorners.tl.y;
-    if (topW >= 0.42 && leftH >= 0.45) {
+    const rightH = guessedCorners.br.y - guessedCorners.tr.y;
+    const avgWpx = ((topW + botW) * 0.5) * w;
+    const avgHpx = ((leftH + rightH) * 0.5) * h;
+    const pxAspect = avgHpx / Math.max(1, avgWpx);
+    if (topW >= minW && botW >= minW && leftH >= minH && rightH >= minH && pxAspect >= 0.88 && pxAspect <= 2.15) {
       return {
         templateUsed: resolvedTemplate,
         autoDetected: true,
@@ -774,9 +813,9 @@ export async function scanOMRSheetImage(
   const tryDecodeQR = (d: Uint8ClampedArray, w: number, h: number) =>
     jsQR(d, w, h, { inversionAttempts: 'attemptBoth' });
 
-  // 1. Xác định 4 góc & mẫu phiếu (tự thử xoay 90° / 270° nếu ảnh chụp ngang)
+  // 1. Xác định 4 góc & mẫu phiếu (tự thử xoay 90° / 270° nếu phiếu nằm ngang trong khung hình)
   let detected = detectSheetCorners(srcImgData, options.template || 'auto');
-  if (!options.manualCorners && !detected.autoDetected && srcW > srcH * 1.04) {
+  if (!options.manualCorners && !detected.autoDetected) {
     const tryRotated = (cw: boolean) => {
       const rCanvas = document.createElement('canvas');
       rCanvas.width = srcH;
