@@ -188,65 +188,104 @@ const loadImageElement = (src: string): Promise<HTMLImageElement> =>
     img.src = src;
   });
 
-// Tìm cụm điểm đen (dấu định vị góc) trong một vùng tìm kiếm
-const findDarkMarkerCentroid = (
+interface MarkerCandidate {
+  cx: number;
+  cy: number;
+  count: number;
+  bw: number;
+  bh: number;
+  aspect: number;
+  fill: number;
+  centerLum: number;
+  minSide: number;
+  secondMinSide: number;
+  avgRing: number;
+  contrastRatio: number;
+  isSquareLike: boolean;
+}
+
+// Tìm tất cả ứng viên dấu định vị đen nằm trên nền giấy trắng/xám (loại bỏ hoàn toàn mép bàn tối & bóng đổ)
+const findMarkerCandidates = (
   data: Uint8ClampedArray,
   w: number,
   h: number,
   rx0: number,
   ry0: number,
   rx1: number,
-  ry1: number,
-  preferOuter: 'tl' | 'tr' | 'bl' | 'br'
-): Point2D | null => {
+  ry1: number
+): MarkerCandidate[] => {
   const x0 = Math.max(0, Math.floor(rx0 * w));
   const y0 = Math.max(0, Math.floor(ry0 * h));
   const x1 = Math.min(w - 1, Math.floor(rx1 * w));
   const y1 = Math.min(h - 1, Math.floor(ry1 * h));
+  const gw = x1 - x0 + 1;
+  const gh = y1 - y0 + 1;
+  if (gw < 16 || gh < 16) return [];
 
-  // Tìm độ sáng tối thiểu trong vùng để thích ứng với ánh sáng chụp
-  let minLum = 255;
-  for (let y = y0; y <= y1; y += 2) {
-    for (let x = x0; x <= x1; x += 2) {
-      const idx = (y * w + x) * 4;
-      const r = data[idx], g = data[idx + 1], b = data[idx + 2];
-      // Điểm đen định vị phải có độ bão hòa màu thấp (không phải mực đỏ/xanh nhạt)
-      const maxC = Math.max(r, g, b);
-      const minC = Math.min(r, g, b);
-      if (maxC - minC < 45) {
-        const lum = 0.299 * r + 0.587 * g + 0.114 * b;
-        if (lum < minLum) minLum = lum;
+  // Bản đồ độ sáng nền giấy cục bộ (khối ~24px lấy phân vị 85% + lọc max 3x3)
+  const blk = Math.max(16, Math.min(32, Math.round(Math.min(w, h) * 0.025)));
+  const bwGrid = Math.ceil(gw / blk);
+  const bhGrid = Math.ceil(gh / blk);
+  const bgGrid = new Float32Array(bwGrid * bhGrid);
+
+  for (let by = 0; by < bhGrid; by++) {
+    for (let bx = 0; bx < bwGrid; bx++) {
+      const sx0 = x0 + bx * blk;
+      const sy0 = y0 + by * blk;
+      const sx1 = Math.min(x1, sx0 + blk - 1);
+      const sy1 = Math.min(y1, sy0 + blk - 1);
+      const vals: number[] = [];
+      for (let y = sy0; y <= sy1; y += 3) {
+        for (let x = sx0; x <= sx1; x += 3) {
+          const i = (y * w + x) * 4;
+          vals.push(0.299 * data[i] + 0.587 * data[i + 1] + 0.114 * data[i + 2]);
+        }
       }
+      vals.sort((a, b) => a - b);
+      bgGrid[by * bwGrid + bx] = vals[Math.floor(vals.length * 0.85)] || 180;
     }
   }
 
-  if (minLum > 135) return null; // Không có vạch đen rõ trong vùng
-  const thresh = Math.min(145, minLum + 55);
+  const bgSmooth = new Float32Array(bwGrid * bhGrid);
+  for (let by = 0; by < bhGrid; by++) {
+    for (let bx = 0; bx < bwGrid; bx++) {
+      let m = 0;
+      for (let dy = -1; dy <= 1; dy++) {
+        for (let dx = -1; dx <= 1; dx++) {
+          const nx = Math.min(bwGrid - 1, Math.max(0, bx + dx));
+          const ny = Math.min(bhGrid - 1, Math.max(0, by + dy));
+          const v = bgGrid[ny * bwGrid + nx];
+          if (v > m) m = v;
+        }
+      }
+      bgSmooth[by * bwGrid + bx] = m;
+    }
+  }
 
-  const gw = x1 - x0 + 1;
-  const gh = y1 - y0 + 1;
-  const visited = new Uint8Array(gw * gh);
-  const clusters: { cx: number; cy: number; count: number; minX: number; maxX: number; minY: number; maxY: number }[] = [];
-
-  const isBlackPixel = (gx: number, gy: number) => {
-    const idx = ((y0 + gy) * w + (x0 + gx)) * 4;
+  const isDarkInk = (gx: number, gy: number): boolean => {
+    const x = x0 + gx;
+    const y = y0 + gy;
+    const idx = (y * w + x) * 4;
     const r = data[idx], g = data[idx + 1], b = data[idx + 2];
     const maxC = Math.max(r, g, b);
     const minC = Math.min(r, g, b);
-    if (maxC - minC > 55) return false;
-    return 0.299 * r + 0.587 * g + 0.114 * b <= thresh;
+    if (maxC - minC > 60) return false;
+    const lum = 0.299 * r + 0.587 * g + 0.114 * b;
+    const bg = bgSmooth[Math.floor(gy / blk) * bwGrid + Math.floor(gx / blk)];
+    return bg >= 50 && lum < bg * 0.74 && bg - lum >= 20;
   };
 
-  const minClusterSize = Math.max(18, Math.round(w * h * 0.00004));
-  const maxClusterSize = Math.round(w * h * 0.008);
-
+  const visited = new Uint8Array(gw * gh);
+  const minArea = Math.max(18, Math.round(w * h * 0.00004));
+  const maxArea = Math.round(w * h * 0.0032);
+  const candidates: MarkerCandidate[] = [];
   const stackX: number[] = [];
   const stackY: number[] = [];
 
   for (let gy = 0; gy < gh; gy++) {
     for (let gx = 0; gx < gw; gx++) {
       const pIdx = gy * gw + gx;
-      if (visited[pIdx] || !isBlackPixel(gx, gy)) continue;
+      if (visited[pIdx] || !isDarkInk(gx, gy)) continue;
 
       visited[pIdx] = 1;
       stackX.length = 0;
@@ -268,7 +307,7 @@ const findDarkMarkerCentroid = (
         if (cy < minY) minY = cy;
         if (cy > maxY) maxY = cy;
 
-        if (cnt > maxClusterSize) break;
+        if (cnt > maxArea * 2) break;
 
         for (let dy = -1; dy <= 1; dy++) {
           for (let dx = -1; dx <= 1; dx++) {
@@ -277,7 +316,7 @@ const findDarkMarkerCentroid = (
             const ny = cy + dy;
             if (nx < 0 || ny < 0 || nx >= gw || ny >= gh) continue;
             const nIdx = ny * gw + nx;
-            if (!visited[nIdx] && isBlackPixel(nx, ny)) {
+            if (!visited[nIdx] && isDarkInk(nx, ny)) {
               visited[nIdx] = 1;
               stackX.push(nx);
               stackY.push(ny);
@@ -286,39 +325,94 @@ const findDarkMarkerCentroid = (
         }
       }
 
+      if (cnt < minArea || cnt > maxArea) continue;
       const bw = maxX - minX + 1;
       const bh = maxY - minY + 1;
-      const aspect = Math.max(bw, bh) / Math.max(1, Math.min(bw, bh));
-      const fillDensity = cnt / Math.max(1, bw * bh);
+      if (bw < 5 || bh < 5) continue;
 
-      // Lọc bỏ chữ in mảnh hoặc đường viền dài: marker định vị là khối đặc vừa phải
-      if (cnt >= minClusterSize && cnt <= maxClusterSize && aspect <= 5.5 && fillDensity >= 0.42) {
-        clusters.push({
-          cx: (x0 + sumX / cnt) / w,
-          cy: (y0 + sumY / cnt) / h,
-          count: cnt,
-          minX,
-          maxX,
-          minY,
-          maxY,
-        });
+      const aspect = Math.max(bw, bh) / Math.max(1, Math.min(bw, bh));
+      const fill = cnt / (bw * bh);
+      if (aspect > 4.8 || fill < 0.45) continue;
+
+      const ax0 = x0 + minX;
+      const ax1 = x0 + maxX;
+      const ay0 = y0 + minY;
+      const ay1 = y0 + maxY;
+      // Loại bỏ cụm dính sát mép ngoài ảnh
+      if (ax0 <= 2 || ay0 <= 2 || ax1 >= w - 3 || ay1 >= h - 3) continue;
+
+      let cLumSum = 0, cLumN = 0;
+      for (let y = ay0; y <= ay1; y += 2) {
+        for (let x = ax0; x <= ax1; x += 2) {
+          const i = (y * w + x) * 4;
+          cLumSum += 0.299 * data[i] + 0.587 * data[i + 1] + 0.114 * data[i + 2];
+          cLumN++;
+        }
       }
+      const centerLum = cLumSum / Math.max(1, cLumN);
+
+      // Kiểm tra độ tương phản của 4 dải giấy bao quanh cụm (loại bỏ bàn tối & viền ngoài)
+      const padIn = 3;
+      const padOut = Math.max(8, Math.round(Math.max(bw, bh) * 0.55));
+      const avgStrip = (sxA: number, syA: number, sxB: number, syB: number) => {
+        const pxA = Math.max(0, sxA);
+        const pyA = Math.max(0, syA);
+        const pxB = Math.min(w - 1, sxB);
+        const pyB = Math.min(h - 1, syB);
+        let s = 0, n = 0;
+        for (let y = pyA; y <= pyB; y += 2) {
+          for (let x = pxA; x <= pxB; x += 2) {
+            const i = (y * w + x) * 4;
+            s += 0.299 * data[i] + 0.587 * data[i + 1] + 0.114 * data[i + 2];
+            n++;
+          }
+        }
+        return n > 0 ? s / n : 0;
+      };
+
+      const topR = avgStrip(ax0, ay0 - padOut, ax1, ay0 - padIn);
+      const botR = avgStrip(ax0, ay1 + padIn, ax1, ay1 + padOut);
+      const leftR = avgStrip(ax0 - padOut, ay0, ax0 - padIn, ay1);
+      const rightR = avgStrip(ax1 + padIn, ay0, ax1 + padOut, ay1);
+      const sides = [topR, botR, leftR, rightR].sort((a, b) => a - b);
+      const minSide = sides[0];
+      const secondMinSide = sides[1];
+      const avgRing = (topR + botR + leftR + rightR) / 4;
+
+      if (avgRing - centerLum < 20 || secondMinSide < centerLum * 1.22) continue;
+
+      const isSquareLike = aspect <= 2.2 && fill >= 0.58;
+      if (isSquareLike && minSide < centerLum * 1.18) continue;
+
+      candidates.push({
+        cx: (x0 + sumX / cnt) / w,
+        cy: (y0 + sumY / cnt) / h,
+        count: cnt,
+        bw,
+        bh,
+        aspect,
+        fill,
+        centerLum,
+        minSide,
+        secondMinSide,
+        avgRing,
+        contrastRatio: minSide / Math.max(1, centerLum),
+        isSquareLike,
+      });
     }
   }
 
-  if (clusters.length === 0) return null;
-
-  // Chọn cụm gần góc ngoài nhất và có kích thước đáng tin cậy
-  clusters.sort((a, b) => {
-    const scorePos = (c: typeof a) => {
-      const dx = preferOuter === 'tl' || preferOuter === 'bl' ? c.cx : 1 - c.cx;
-      const dy = preferOuter === 'tl' || preferOuter === 'tr' ? c.cy : 1 - c.cy;
-      return dx + dy;
-    };
-    return scorePos(a) - scorePos(b);
+  // Ưu tiên cụm vuông đặc, tương phản 4 phía rõ và diện tích phù hợp marker định vị
+  candidates.sort((a, b) => {
+    const score = (c: MarkerCandidate) =>
+      (c.isSquareLike ? 1.5 : 1.0) *
+      c.fill *
+      Math.min(2.5, c.contrastRatio) *
+      Math.log2(c.count + 2);
+    return score(b) - score(a);
   });
 
-  return { x: clusters[0].cx, y: clusters[0].cy };
+  return candidates.slice(0, 10);
 };
 
 export const detectSheetCorners = (
@@ -327,60 +421,169 @@ export const detectSheetCorners = (
 ): { corners: OMRCorners; templateUsed: OMRTemplateType; autoDetected: boolean } => {
   const { data, width: w, height: h } = imgData;
 
-  const tl = findDarkMarkerCentroid(data, w, h, 0.005, 0.005, 0.16, 0.14, 'tl');
-  const tr = findDarkMarkerCentroid(data, w, h, 0.84, 0.005, 0.995, 0.14, 'tr');
-  const blEdu = findDarkMarkerCentroid(data, w, h, 0.005, 0.88, 0.13, 0.995, 'bl');
-  const brEdu = findDarkMarkerCentroid(data, w, h, 0.87, 0.88, 0.995, 0.995, 'br');
+  // Vùng tìm kiếm rộng tới ~28% từ mỗi mép để bắt tốt ảnh chụp điện thoại có viền bàn
+  const tlCands = findMarkerCandidates(data, w, h, 0.005, 0.005, 0.30, 0.23);
+  const trCands = findMarkerCandidates(data, w, h, 0.70, 0.005, 0.995, 0.23);
+  const blCands = findMarkerCandidates(data, w, h, 0.005, 0.77, 0.30, 0.995);
+  const brCands = findMarkerCandidates(data, w, h, 0.70, 0.77, 0.995, 0.995);
+
+  const evaluateBestQuad = (
+    targetTpl: OMRTemplateType
+  ): { corners: OMRCorners; score: number } | null => {
+    if (!tlCands.length || !trCands.length || !blCands.length || !brCands.length) return null;
+
+    let bestQuad: OMRCorners | null = null;
+    let bestScore = -Infinity;
+
+    for (const tl of tlCands) {
+      for (const tr of trCands) {
+        const topW = tr.cx - tl.cx;
+        if (topW < 0.42) continue;
+        for (const bl of blCands) {
+          const leftH = bl.cy - tl.cy;
+          if (leftH < 0.45) continue;
+          for (const br of brCands) {
+            const botW = br.cx - bl.cx;
+            const rightH = br.cy - tr.cy;
+            if (botW < 0.42 || rightH < 0.45) continue;
+
+            const widthDiff = Math.abs(topW - botW) / Math.max(topW, botW);
+            const heightDiff = Math.abs(leftH - rightH) / Math.max(leftH, rightH);
+            if (widthDiff > 0.26 || heightDiff > 0.26) continue;
+
+            const skewYDiff = Math.abs((tr.cy - tl.cy) - (br.cy - bl.cy));
+            if (skewYDiff > 0.14) continue;
+
+            const avgWpx = ((topW + botW) * 0.5) * w;
+            const avgHpx = ((leftH + rightH) * 0.5) * h;
+            const pixelAspect = avgHpx / Math.max(1, avgWpx);
+            if (pixelAspect < 0.95 || pixelAspect > 1.95) continue;
+
+            const cnts = [tl.count, tr.count, bl.count, br.count];
+            const minCnt = Math.min(...cnts);
+            const maxCnt = Math.max(...cnts);
+            if (maxCnt / Math.max(1, minCnt) > 4.2) continue;
+
+            // Kiểm tra tương thích hình học riêng của từng mẫu phiếu
+            const skewXExpected = tr.cx - tl.cx - (br.cx - bl.cx);
+            if (targetTpl === 'eduquiz_2025') {
+              // 4 ô vuông thẳng hàng 2 cạnh bên
+              const allSquares = tl.isSquareLike && tr.isSquareLike && bl.isSquareLike && br.isSquareLike;
+              if (!allSquares) continue;
+              if (Math.abs(skewXExpected) > 0.14) continue;
+            } else {
+              // Mẫu trường: BL thụt vào phải (~7% bề rộng), BR nâng cao hơn BL (~3.6% bề cao)
+              const blInset = (bl.cx - tl.cx) / Math.max(0.1, topW);
+              const brRaise = (bl.cy - br.cy) / Math.max(0.1, leftH);
+              if (blInset < 0.02 || blInset > 0.16) continue;
+              if (brRaise < 0.005 || brRaise > 0.09) continue;
+            }
+
+            const areaScore = ((topW + botW) * 0.5) * ((leftH + rightH) * 0.5);
+            const sizeConsistency = minCnt / Math.max(1, maxCnt);
+            const avgFill = (tl.fill + tr.fill + bl.fill + br.fill) / 4;
+            const avgContrast = Math.min(
+              2.2,
+              (tl.contrastRatio + tr.contrastRatio + bl.contrastRatio + br.contrastRatio) / 4
+            );
+            const targetAspect = targetTpl === 'eduquiz_2025' ? 1.414 : 1.36;
+            const aspectFit = Math.max(0.3, 1 - Math.abs(pixelAspect - targetAspect) * 0.7);
+            const rectFit = Math.max(0.3, 1 - widthDiff - heightDiff);
+
+            const totalScore =
+              areaScore *
+              (0.65 + 0.35 * sizeConsistency) *
+              avgFill *
+              avgContrast *
+              aspectFit *
+              rectFit;
+
+            if (totalScore > bestScore) {
+              bestScore = totalScore;
+              bestQuad = {
+                tl: { x: tl.cx, y: tl.cy },
+                tr: { x: tr.cx, y: tr.cy },
+                bl: { x: bl.cx, y: bl.cy },
+                br: { x: br.cx, y: br.cy },
+              };
+            }
+          }
+        }
+      }
+    }
+
+    return bestQuad ? { corners: bestQuad, score: bestScore } : null;
+  };
 
   let resolvedTemplate: OMRTemplateType = template === 'auto' ? 'eduquiz_2025' : template;
+  let selectedQuad: OMRCorners | null = null;
+
   if (template === 'auto') {
-    // Phiếu in EduQuiz có 2 ô vuông góc dưới sát mép ngoài (x < 0.065 hoặc x > 0.935 và y > 0.945)
-    const hasEduBL = blEdu && blEdu.x < 0.065;
-    const hasEduBR = brEdu && brEdu.x > 0.935 && brEdu.y > 0.945;
-    if (hasEduBL && hasEduBR) {
+    const eduFit = evaluateBestQuad('eduquiz_2025');
+    const schoolFit = evaluateBestQuad('school_2025');
+    if (eduFit && (!schoolFit || eduFit.score >= schoolFit.score * 0.85)) {
       resolvedTemplate = 'eduquiz_2025';
-    } else {
-      // Kiểm tra mẫu trường: timing bar ở bottom-left (x ~ 0.08..0.14) và right edge (y ~ 0.91..0.95)
-      const blSchool = findDarkMarkerCentroid(data, w, h, 0.06, 0.92, 0.16, 0.99, 'bl');
-      const brSchool = findDarkMarkerCentroid(data, w, h, 0.91, 0.89, 0.995, 0.955, 'br');
-      if (blSchool && brSchool && !hasEduBL) {
-        resolvedTemplate = 'school_2025';
-      }
+      selectedQuad = eduFit.corners;
+    } else if (schoolFit) {
+      resolvedTemplate = 'school_2025';
+      selectedQuad = schoolFit.corners;
+    }
+  } else {
+    const fit = evaluateBestQuad(resolvedTemplate);
+    if (fit) selectedQuad = fit.corners;
+  }
+
+  if (selectedQuad) {
+    return {
+      templateUsed: resolvedTemplate,
+      autoDetected: true,
+      corners: selectedQuad,
+    };
+  }
+
+  // Dự phòng nếu 1 trong 4 góc bị ngón tay che hoặc cắt sát mép: suy đoán góc thứ 4 theo hình bình hành từ 3 góc tốt nhất
+  const bestTL = tlCands[0] ? { x: tlCands[0].cx, y: tlCands[0].cy } : null;
+  const bestTR = trCands[0] ? { x: trCands[0].cx, y: trCands[0].cy } : null;
+  const bestBL = blCands[0] ? { x: blCands[0].cx, y: blCands[0].cy } : null;
+  const bestBR = brCands[0] ? { x: brCands[0].cx, y: brCands[0].cy } : null;
+  const foundCount = [bestTL, bestTR, bestBL, bestBR].filter(Boolean).length;
+
+  if (foundCount === 3) {
+    const clampPt = (p: Point2D): Point2D => ({
+      x: Math.max(0.005, Math.min(0.995, p.x)),
+      y: Math.max(0.005, Math.min(0.995, p.y)),
+    });
+    const guessedCorners: OMRCorners = {
+      tl: bestTL || clampPt({ x: bestTR!.x - (bestBR!.x - bestBL!.x), y: bestTR!.y - (bestBR!.y - bestBL!.y) }),
+      tr: bestTR || clampPt({ x: bestTL!.x + (bestBR!.x - bestBL!.x), y: bestTL!.y + (bestBR!.y - bestBL!.y) }),
+      bl: bestBL || clampPt({ x: bestTL!.x + (bestBR!.x - bestTR!.x), y: bestTL!.y + (bestBR!.y - bestTR!.y) }),
+      br: bestBR || clampPt({ x: bestTR!.x + (bestBL!.x - bestTL!.x), y: bestTR!.y + (bestBL!.y - bestTL!.y) }),
+    };
+    const topW = guessedCorners.tr.x - guessedCorners.tl.x;
+    const leftH = guessedCorners.bl.y - guessedCorners.tl.y;
+    if (topW >= 0.42 && leftH >= 0.45) {
+      return {
+        templateUsed: resolvedTemplate,
+        autoDetected: true,
+        corners: guessedCorners,
+      };
     }
   }
 
   const anchors = TEMPLATE_ANCHORS[resolvedTemplate];
-
-  if (resolvedTemplate === 'eduquiz_2025') {
-    const autoDetected = Boolean(tl && tr && blEdu && brEdu);
-    return {
-      templateUsed: resolvedTemplate,
-      autoDetected,
-      corners: {
-        tl: tl || anchors[0],
-        tr: tr || anchors[1],
-        bl: blEdu || anchors[2],
-        br: brEdu || anchors[3],
-      },
-    };
-  }
-
-  const blSchool = findDarkMarkerCentroid(data, w, h, 0.06, 0.92, 0.16, 0.99, 'bl');
-  const brSchool = findDarkMarkerCentroid(data, w, h, 0.91, 0.89, 0.995, 0.955, 'br');
-  const autoDetected = Boolean(tl && tr && blSchool && brSchool);
   return {
-    templateUsed: 'school_2025',
-    autoDetected,
+    templateUsed: resolvedTemplate,
+    autoDetected: false,
     corners: {
-      tl: tl || anchors[0],
-      tr: tr || anchors[1],
-      bl: blSchool || anchors[2],
-      br: brSchool || anchors[3],
+      tl: bestTL || anchors[0],
+      tr: bestTR || anchors[1],
+      bl: bestBL || anchors[2],
+      br: bestBR || anchors[3],
     },
   };
 };
 
-// Tính tỷ lệ tô đen ở vùng lõi (bán kính trong 60% để bỏ qua viền tròn) + lọc màu đỏ
+// Tính tỷ lệ tô đen ở vùng lõi (bán kính trong 60% để bỏ qua viền tròn) + lọc màu đỏ + thích ứng vùng tối
 const sampleBubbleCoreFill = (
   data: Uint8ClampedArray,
   w: number,
@@ -399,7 +602,7 @@ const sampleBubbleCoreFill = (
   const minY = Math.max(0, Math.floor(cy - coreR));
   const maxY = Math.min(h - 1, Math.ceil(cy + coreR));
 
-  // Lấy mẫu nền giấy xung quanh ô (vòng ngoài) để tự cân bằng ánh sáng chụp
+  // Lấy mẫu nền giấy xung quanh ô (vòng ngoài) để tự cân bằng ánh sáng chụp & bóng đổ
   let bgRedSum = 0;
   let bgCount = 0;
   const ringR = radiusPx * 1.35;
@@ -413,6 +616,7 @@ const sampleBubbleCoreFill = (
     bgCount++;
   }
   const localPaperRed = bgCount > 0 ? bgRedSum / bgCount : 240;
+  const normScale = Math.max(36, Math.min(78, localPaperRed * 0.38));
 
   let darkScoreSum = 0;
   let totalPixels = 0;
@@ -428,13 +632,11 @@ const sampleBubbleCoreFill = (
       const g = data[idx + 1];
       const b = data[idx + 2];
 
-      // Nếu phiếu in màu đỏ: nét in có R cao hơn hẳn G, B; nét bút chì/mực đen có R thấp!
-      const isPrintedRed = r - b > 26 && r > 155;
-      // Dùng kênh R (với phiếu đỏ) hoặc độ tối trung bình (với phiếu photo đen trắng)
+      // Nếu phiếu in màu đỏ: nét in có R cao hơn hẳn B; nét bút chì/mực đen/xanh có độ tối rõ
+      const isPrintedRed = r - b > 24 && r > Math.max(110, localPaperRed * 0.72);
       const effectiveBrightness = isPrintedRed ? localPaperRed : (0.55 * r + 0.3 * g + 0.15 * b);
       const drop = Math.max(0, localPaperRed - effectiveBrightness);
-      // Chuẩn hóa mức độ đậm (drop >= 55 coi là tô rất đậm)
-      const pixelDarkness = Math.min(1, drop / 75);
+      const pixelDarkness = Math.min(1, drop / normScale);
       darkScoreSum += pixelDarkness;
       totalPixels++;
     }
@@ -470,43 +672,14 @@ const pickGroupChoice = (scores: number[], minAbsThreshold = 0.22): { indices: n
 // ============================================================================
 // 3. QUÉT PHIẾU HOÀN CHỈNH TỪ ẢNH GỐC HOẶC 4 GÓC ĐÃ CHỈNH TAY
 // ============================================================================
-export async function scanOMRSheetImage(
-  imageSrc: string,
-  options: {
-    template?: OMRTemplateType | 'auto';
-    manualCorners?: OMRCorners | null;
-    offsetX?: number;
-    offsetY?: number;
-  } = {}
-): Promise<OMRScanRawResult> {
-  const img = await loadImageElement(imageSrc);
-
-  // Vẽ ảnh gốc lên canvas làm việc (giới hạn cạnh dài <= 1800px để nhanh và sắc nét)
-  const maxDim = 1800;
-  const scale = Math.min(1, maxDim / Math.max(img.width, img.height));
-  const srcW = Math.round(img.width * scale);
-  const srcH = Math.round(img.height * scale);
-
-  const srcCanvas = document.createElement('canvas');
-  srcCanvas.width = srcW;
-  srcCanvas.height = srcH;
-  const srcCtx = srcCanvas.getContext('2d', { willReadFrequently: true })!;
-  srcCtx.drawImage(img, 0, 0, srcW, srcH);
-  const srcImgData = srcCtx.getImageData(0, 0, srcW, srcH);
-
-  // 1. Quét QR trên ảnh gốc (nếu ảnh nét và thẳng)
-  let qrRaw: string | null = null;
-  const tryDecodeQR = (d: Uint8ClampedArray, w: number, h: number): string | null => {
-    const res = jsQR(d, w, h, { inversionAttempts: 'dontInvert' });
-    return res?.data || null;
-  };
-
-  // 2. Xác định 4 góc & mẫu phiếu
-  const detected = detectSheetCorners(srcImgData, options.template || 'auto');
-  const templateUsed = options.template && options.template !== 'auto' ? options.template : detected.templateUsed;
-  const corners = options.manualCorners || detected.corners;
-
-  // 3. Phối cảnh căn phẳng tờ giấy về CANONICAL_W x CANONICAL_H (1400 x 1980)
+const warpImageByCorners = (
+  srcCanvas: HTMLCanvasElement,
+  srcImgData: ImageData,
+  templateUsed: OMRTemplateType,
+  corners: OMRCorners
+): { warpCanvas: HTMLCanvasElement; warpCtx: CanvasRenderingContext2D } => {
+  const srcW = srcImgData.width;
+  const srcH = srcImgData.height;
   const dstAnchors = TEMPLATE_ANCHORS[templateUsed];
   const dstPixels: [Point2D, Point2D, Point2D, Point2D] = [
     { x: dstAnchors[0].x * CANONICAL_W, y: dstAnchors[0].y * CANONICAL_H },
@@ -571,11 +744,107 @@ export async function scanOMRSheetImage(
     warpCtx.drawImage(srcCanvas, 0, 0, CANONICAL_W, CANONICAL_H);
   }
 
-  // Quét QR ở phần đầu phiếu đã căn phẳng trước, fallback sang ảnh gốc
-  const headerCrop = warpCtx.getImageData(0, 0, CANONICAL_W, Math.round(CANONICAL_H * 0.34));
-  qrRaw = tryDecodeQR(headerCrop.data, headerCrop.width, headerCrop.height);
+  return { warpCanvas, warpCtx };
+};
+
+export async function scanOMRSheetImage(
+  imageSrc: string,
+  options: {
+    template?: OMRTemplateType | 'auto';
+    manualCorners?: OMRCorners | null;
+    offsetX?: number;
+    offsetY?: number;
+  } = {}
+): Promise<OMRScanRawResult> {
+  const img = await loadImageElement(imageSrc);
+
+  // Vẽ ảnh gốc lên canvas làm việc (giới hạn cạnh dài <= 1800px để nhanh và sắc nét)
+  const maxDim = 1800;
+  const scale = Math.min(1, maxDim / Math.max(img.width, img.height));
+  const srcW = Math.round(img.width * scale);
+  const srcH = Math.round(img.height * scale);
+
+  const srcCanvas = document.createElement('canvas');
+  srcCanvas.width = srcW;
+  srcCanvas.height = srcH;
+  const srcCtx = srcCanvas.getContext('2d', { willReadFrequently: true })!;
+  srcCtx.drawImage(img, 0, 0, srcW, srcH);
+  const srcImgData = srcCtx.getImageData(0, 0, srcW, srcH);
+
+  const tryDecodeQR = (d: Uint8ClampedArray, w: number, h: number) =>
+    jsQR(d, w, h, { inversionAttempts: 'attemptBoth' });
+
+  // 1. Xác định 4 góc & mẫu phiếu (tự thử xoay 90° / 270° nếu ảnh chụp ngang)
+  let detected = detectSheetCorners(srcImgData, options.template || 'auto');
+  if (!options.manualCorners && !detected.autoDetected && srcW > srcH * 1.04) {
+    const tryRotated = (cw: boolean) => {
+      const rCanvas = document.createElement('canvas');
+      rCanvas.width = srcH;
+      rCanvas.height = srcW;
+      const rCtx = rCanvas.getContext('2d', { willReadFrequently: true })!;
+      if (cw) {
+        rCtx.translate(srcH, 0);
+        rCtx.rotate(Math.PI / 2);
+      } else {
+        rCtx.translate(0, srcW);
+        rCtx.rotate(-Math.PI / 2);
+      }
+      rCtx.drawImage(srcCanvas, 0, 0);
+      const rImg = rCtx.getImageData(0, 0, srcH, srcW);
+      const rDet = detectSheetCorners(rImg, options.template || 'auto');
+      if (!rDet.autoDetected) return null;
+      const unmap = (p: Point2D): Point2D => (cw ? { x: p.y, y: 1 - p.x } : { x: 1 - p.y, y: p.x });
+      return {
+        templateUsed: rDet.templateUsed,
+        autoDetected: true,
+        corners: {
+          tl: unmap(rDet.corners.tl),
+          tr: unmap(rDet.corners.tr),
+          bl: unmap(rDet.corners.bl),
+          br: unmap(rDet.corners.br),
+        },
+      };
+    };
+    const rotFit = tryRotated(true) || tryRotated(false);
+    if (rotFit) detected = rotFit;
+  }
+
+  const templateUsed = options.template && options.template !== 'auto' ? options.template : detected.templateUsed;
+  let corners = options.manualCorners || detected.corners;
+
+  // 2. Phối cảnh căn phẳng tờ giấy về CANONICAL_W x CANONICAL_H (1400 x 1980)
+  let { warpCanvas, warpCtx } = warpImageByCorners(srcCanvas, srcImgData, templateUsed, corners);
+
+  // 3. Quét QR ở khung QR trên phiếu phẳng -> toàn phần đầu phiếu -> ảnh gốc (và kiểm tra ảnh lộn ngược 180 độ)
+  let qrRaw: string | null = null;
+  const qrBox = warpCtx.getImageData(
+    Math.round(CANONICAL_W * 0.52),
+    Math.round(CANONICAL_H * 0.08),
+    Math.round(CANONICAL_W * 0.22),
+    Math.round(CANONICAL_H * 0.18)
+  );
+  qrRaw = tryDecodeQR(qrBox.data, qrBox.width, qrBox.height)?.data || null;
+
   if (!qrRaw) {
-    qrRaw = tryDecodeQR(srcImgData.data, srcW, srcH);
+    const headerCrop = warpCtx.getImageData(0, 0, CANONICAL_W, Math.round(CANONICAL_H * 0.34));
+    qrRaw = tryDecodeQR(headerCrop.data, headerCrop.width, headerCrop.height)?.data || null;
+  }
+
+  if (!qrRaw) {
+    const origQr = tryDecodeQR(srcImgData.data, srcW, srcH);
+    if (origQr?.data) {
+      qrRaw = origQr.data;
+      // Nếu phát hiện mã QR nằm ở nửa dưới ảnh khi không chỉnh tay -> ảnh chụp bị xoay ngược 180 độ
+      if (!options.manualCorners && origQr.location.topLeftCorner.y > srcH * 0.55) {
+        corners = {
+          tl: corners.br,
+          tr: corners.bl,
+          bl: corners.tr,
+          br: corners.tl,
+        };
+        ({ warpCanvas, warpCtx } = warpImageByCorners(srcCanvas, srcImgData, templateUsed, corners));
+      }
+    }
   }
 
   let qrStudentCode: string | null = null;
