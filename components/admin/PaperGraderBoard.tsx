@@ -114,6 +114,7 @@ export default function PaperGraderBoard({
   const streamRef = useRef<MediaStream | null>(null);
 
   const fileInputRef = useRef<HTMLInputElement | null>(null);
+  const captureInputRef = useRef<HTMLInputElement | null>(null);
 
   useEffect(() => {
     if (initialQuizId) setSelectedQuizId(initialQuizId);
@@ -693,7 +694,7 @@ export default function PaperGraderBoard({
 
           <button
             onClick={() => fileInputRef.current?.click()}
-            disabled={!fullQuiz || Boolean(scanProgress)}
+            disabled={Boolean(scanProgress)}
             className="px-3.5 py-2.5 bg-blue-600 hover:bg-blue-700 text-white rounded-xl text-xs font-semibold flex items-center gap-1.5 whitespace-nowrap cursor-pointer disabled:opacity-50"
           >
             <ImagePlus size={14} />
@@ -707,10 +708,21 @@ export default function PaperGraderBoard({
             className="hidden"
             onChange={handleFilesUpload}
           />
+          <input
+            ref={captureInputRef}
+            type="file"
+            accept="image/*"
+            capture="environment"
+            className="hidden"
+            onChange={e => {
+              setIsCameraOpen(false);
+              handleFilesUpload(e);
+            }}
+          />
 
           <button
             onClick={() => setIsCameraOpen(true)}
-            disabled={!fullQuiz}
+            disabled={Boolean(scanProgress)}
             className="px-3.5 py-2.5 bg-slate-900 hover:bg-black text-white rounded-xl text-xs font-semibold flex items-center gap-1.5 whitespace-nowrap cursor-pointer disabled:opacity-50"
           >
             <Camera size={14} />
@@ -897,8 +909,8 @@ export default function PaperGraderBoard({
             </button>
             <button
               onClick={() => fileInputRef.current?.click()}
-              disabled={!fullQuiz}
-              className="px-4 py-2.5 bg-blue-600 hover:bg-blue-700 text-white rounded-xl text-xs font-semibold flex items-center gap-1.5 cursor-pointer"
+              disabled={Boolean(scanProgress)}
+              className="px-4 py-2.5 bg-blue-600 hover:bg-blue-700 text-white rounded-xl text-xs font-semibold flex items-center gap-1.5 cursor-pointer disabled:opacity-50"
             >
               <ImagePlus size={14} />
               Tải ảnh bài làm ngay
@@ -1624,21 +1636,30 @@ export default function PaperGraderBoard({
               )}
             </div>
 
-            <div className="px-5 py-3.5 border-t border-slate-200 bg-white flex items-center justify-end gap-2.5">
+            <div className="px-5 py-3.5 border-t border-slate-200 bg-white flex flex-wrap items-center justify-between gap-2.5">
               <button
-                onClick={() => setIsCameraOpen(false)}
-                className="px-4 py-2 border border-slate-200 rounded-xl text-xs font-semibold text-slate-700 hover:bg-slate-50 cursor-pointer"
+                onClick={() => captureInputRef.current?.click()}
+                className="px-3.5 py-2 bg-slate-100 hover:bg-slate-200 text-slate-800 rounded-xl text-xs font-semibold flex items-center gap-1.5 cursor-pointer"
               >
-                Hủy
+                <Camera size={14} />
+                Mở Camera điện thoại / Chọn ảnh
               </button>
-              <button
-                onClick={handleCaptureCameraFrame}
-                disabled={Boolean(cameraError) || Boolean(scanProgress)}
-                className="px-5 py-2 bg-blue-600 hover:bg-blue-700 text-white rounded-xl text-xs font-bold flex items-center gap-2 cursor-pointer disabled:opacity-50"
-              >
-                <Check size={14} />
-                Chụp & Chấm ngay
-              </button>
+              <div className="flex items-center gap-2.5">
+                <button
+                  onClick={() => setIsCameraOpen(false)}
+                  className="px-4 py-2 border border-slate-200 rounded-xl text-xs font-semibold text-slate-700 hover:bg-slate-50 cursor-pointer"
+                >
+                  Hủy
+                </button>
+                <button
+                  onClick={handleCaptureCameraFrame}
+                  disabled={Boolean(cameraError) || Boolean(scanProgress)}
+                  className="px-5 py-2 bg-blue-600 hover:bg-blue-700 text-white rounded-xl text-xs font-bold flex items-center gap-2 cursor-pointer disabled:opacity-50"
+                >
+                  <Check size={14} />
+                  Chụp & Chấm ngay
+                </button>
+              </div>
             </div>
           </div>
         </div>
