@@ -1,7 +1,7 @@
 
 import { 
   getQuizzesMetadata, getQuizzes, getQuizById, deleteQuiz, saveQuiz, updateQuiz, uploadQuizImage, uploadQuizImageWithResult,
-  getUsers, saveUser, deleteUser, changePassword, getUsersPage, saveUsersBatch,
+  getUsers, saveUser, deleteUser, changePassword, getUsersPage, saveUsersBatch, assignRandomSbdForStudents,
   getResultsMetadata, getResultById, deleteResult, getResultsMetadataPage,
   getChapters, saveChapter, deleteChapter,
   getLessons, saveLesson, deleteLesson, saveLessonsBatch,
@@ -44,6 +44,7 @@ import AIRenderer from './AIRenderer';
 import ClassManager from './ClassManager';
 import QuestionReviewBoard from './QuestionReviewBoard';
 import CTTAnalysisBoard from './CTTAnalysisBoard';
+import PaperGraderBoard from './PaperGraderBoard';
 import BankQuestionModal from './BankQuestionModal';
 import StudentModal from './StudentModal';
 import StudentDetailModal from './StudentDetailModal';
@@ -51,9 +52,9 @@ import ResultHistoryModal from './ResultHistoryModal';
 import ResultDetailModal from './ResultDetailModal';
 import QuizPreviewModal from './QuizPreviewModal';
 import SyncBankModal from './SyncBankModal';
-import { Presentation, Tv, Pencil, Activity } from 'lucide-react';
+import { Presentation, Tv, Pencil, Activity, ScanLine } from 'lucide-react';
 
-type AdminTab = 'quizzes' | 'classes' | 'students' | 'results' | 'ctt' | 'monitor' | 'chapters' | 'lessons' | 'bank' | 'ai' | 'review';
+type AdminTab = 'quizzes' | 'classes' | 'students' | 'results' | 'ctt' | 'paper_grader' | 'monitor' | 'chapters' | 'lessons' | 'bank' | 'ai' | 'review';
 
 const SESSION_KEY_QUIZ_FILTERS = 'eduquiz_admin_quiz_filters_v6';
 
@@ -90,6 +91,7 @@ export default function AdminDashboard() {
   const [activeTab, setActiveTab] = useState<AdminTab>('quizzes');
   const [activeReviewQuizId, setActiveReviewQuizId] = useState<string | null>(null);
   const [activeCttQuizId, setActiveCttQuizId] = useState<string | null>(null);
+  const [activePaperQuizId, setActivePaperQuizId] = useState<string | null>(null);
   const [isDataLoading, setIsDataLoading] = useState(false);
   const [isSyncing, setIsSyncing] = useState(false);
   const [isSyncBankModalOpen, setIsSyncBankModalOpen] = useState(false);
@@ -401,6 +403,26 @@ export default function AdminDashboard() {
         ]);
         if (q) setQuizzes(q);
         if (cls) setClasses(cls);
+      } else if (tab === 'paper_grader') {
+        const hasQuizzes = quizzesRef.current.length > 0;
+        const hasClasses = classesRef.current.length > 0;
+        const hasAllStudents = studentsRef.current.length > 0 && (!sSearch || studentsRef.current.length >= studentsTotal);
+        if (!forceRefresh && hasQuizzes && hasClasses && hasAllStudents) {
+          setIsDataLoading(false);
+          return;
+        }
+        const [q, cls, allUsers] = await Promise.all([
+          (forceRefresh || !hasQuizzes) ? getQuizzesMetadata('all', forceRefresh) : Promise.resolve(null),
+          (forceRefresh || !hasClasses) ? getClasses(forceRefresh) : Promise.resolve(null),
+          (forceRefresh || !hasAllStudents) ? getUsers(forceRefresh) : Promise.resolve(null)
+        ]);
+        if (q) setQuizzes(q);
+        if (cls) setClasses(cls);
+        if (allUsers) {
+          const sList = (allUsers || []).filter(u => u.role === 'student');
+          setStudents(sList);
+          setStudentsTotal(sList.length);
+        }
       }
     } catch (e) {
       console.error("Lỗi tải dữ liệu tab:", tab, e);
@@ -681,12 +703,13 @@ export default function AdminDashboard() {
   const [studentForm, setStudentForm] = useState<{
     fullName: string;
     studentCode: string;
+    sbd?: string;
     grade: Grade;
     password: string;
     classId?: string;
     className?: string;
     academicYear?: string;
-  }>({ fullName: '', studentCode: '', grade: '12' as Grade, password: '123' });
+  }>({ fullName: '', studentCode: '', sbd: '', grade: '12' as Grade, password: '123' });
   const [isSavingStudent, setIsSavingStudent] = useState(false);
   const [viewingStudent, setViewingStudent] = useState<User | null>(null);
   const [historyData, setHistoryData] = useState<{ studentName: string, studentCode: string, quizTitle: string, history: Result[] } | null>(null);
@@ -1339,6 +1362,7 @@ export default function AdminDashboard() {
             };
 
             const rawMahs = getVal(['mahs', 'studentCode', 'student_code', 'studentcode']);
+            const rawSbd = getVal(['sbd', 'sobaodanh', 'so_bao_danh', 'Số báo danh (SBD)']).replace(/\D/g, '').slice(0, 6);
             const fullName = getVal(['hoten', 'fullName', 'full_name', 'fullname']) || 'Học sinh';
             const grade = (getVal(['khoi', 'grade']) || '12') as Grade;
             const password = getVal(['pass', 'password']) || '123';
@@ -1362,6 +1386,7 @@ export default function AdminDashboard() {
               role,
               fullName,
               studentCode,
+              sbd: rawSbd || undefined,
               grade: (matchedClass ? matchedClass.grade : grade) as Grade,
               classId: matchedClass?.id || (row.classId || row.class_id || undefined),
               className: matchedClass?.name || (rawClassName || undefined),
@@ -1456,6 +1481,7 @@ export default function AdminDashboard() {
     }
     
     const code = studentForm.studentCode.trim().toUpperCase();
+    const cleanSbd = (studentForm.sbd || '').replace(/\D/g, '').slice(0, 6);
     
     // Kiểm tra trùng mã học sinh (MAHS)
     const isDuplicate = students.some(s => s.studentCode === code && s.id !== selectedStudent?.id);
@@ -1463,12 +1489,21 @@ export default function AdminDashboard() {
       return showAlert("Trùng mã số học sinh", `Mã học sinh "${code}" đã tồn tại trong hệ thống. Vui lòng kiểm tra lại!`, "error");
     }
 
+    if (cleanSbd) {
+      const dupSbd = students.find(s => s.sbd === cleanSbd && s.id !== selectedStudent?.id);
+      if (dupSbd) {
+        return showAlert("Trùng số báo danh", `SBD "${cleanSbd}" đã được gán cho học sinh "${dupSbd.fullName}".`, "error");
+      }
+    }
+
     setIsSavingStudent(true);
     try {
       const newUser: User = {
         id: selectedStudent?.id || uuidv4(), username: code.toLowerCase(),
         password: studentForm.password, role: 'student', fullName: studentForm.fullName,
-        studentCode: code, grade: studentForm.grade,
+        studentCode: code,
+        sbd: cleanSbd || undefined,
+        grade: studentForm.grade,
         classId: studentForm.classId,
         className: studentForm.className,
         academicYear: studentForm.academicYear,
@@ -1480,6 +1515,29 @@ export default function AdminDashboard() {
       showAlert("Lỗi", "Lỗi lưu học sinh trên Cloud", "error"); 
     } finally { 
       setIsSavingStudent(false); 
+    }
+  };
+
+  const handleAssignRandomSbd = async (targetIds?: string[], overwriteExisting: boolean = false) => {
+    setIsDataLoading(true);
+    try {
+      const fullPool = studentsTotal > students.length ? await getUsers(true) : students;
+      const studentPool = fullPool.filter(u => u.role === 'student');
+      const { updatedCount, updatedUsers } = await assignRandomSbdForStudents(studentPool, {
+        targetIds,
+        overwriteExisting,
+      });
+      setStudents(updatedUsers);
+      setStudentsTotal(updatedUsers.length);
+      if (updatedCount > 0) {
+        showAlert("Thành công", `Đã cấp ngẫu nhiên Số báo danh 6 chữ số cho ${updatedCount} học sinh!`, "success");
+      } else {
+        showAlert("Thông báo", "Tất cả học sinh đều đã có Số báo danh. Hãy tích chọn học sinh nếu muốn tạo lại SBD mới.", "info");
+      }
+    } catch (e: any) {
+      showAlert("Lỗi", "Không thể tạo SBD ngẫu nhiên: " + (e?.message || "Lỗi kết nối"), "error");
+    } finally {
+      setIsDataLoading(false);
     }
   };
 
@@ -1615,6 +1673,7 @@ export default function AdminDashboard() {
             { id: 'students', icon: Users, label: 'Học sinh' },
             { id: 'results', icon: BarChart3, label: 'Bảng điểm' },
             { id: 'ctt', icon: Activity, label: 'Phân tích CTT' },
+            { id: 'paper_grader', icon: ScanLine, label: 'Chấm bài giấy' },
             { id: 'monitor', icon: ShieldAlert, label: 'Giám sát' },
             { id: 'chapters', icon: FolderTree, label: 'Chương' },
             { id: 'lessons', icon: BookOpen, label: 'Bài học & Link' },
@@ -1778,6 +1837,10 @@ export default function AdminDashboard() {
                       setActiveCttQuizId(quizId);
                       setActiveTab('ctt');
                     }}
+                    onOpenPaperGrader={(quizId) => {
+                      setActivePaperQuizId(quizId);
+                      setActiveTab('paper_grader');
+                    }}
                     qAcademicYearFilter={qAcademicYearFilter} setQAcademicYearFilter={setQAcademicYearFilter}
                     qSearch={qSearch} setQSearch={setQSearch} qGradeFilter={qGradeFilter} setQGradeFilter={setQGradeFilter}
                     qChapterFilter={qChapterFilter} setQChapterFilter={setQChapterFilter}
@@ -1863,13 +1926,14 @@ export default function AdminDashboard() {
                     students={students} results={results} quizzes={quizzes} classes={classes}
                     sSearch={sSearch} setSSearch={setSSearch} sGradeFilter={sGradeFilter} setSGradeFilter={setSGradeFilter}
                     onRefresh={() => loadTabData('students', true)}
-                    onAdd={() => { setSelectedStudent(null); setStudentForm({fullName: '', studentCode: '', grade: '12', password: '123', classId: '', className: '', academicYear: ''}); setIsStudentModalOpen(true); }}
+                    onAdd={() => { setSelectedStudent(null); setStudentForm({fullName: '', studentCode: '', sbd: '', grade: '12', password: '123', classId: '', className: '', academicYear: ''}); setIsStudentModalOpen(true); }}
                     onImportCsv={handleImportCsv} onViewDetail={setViewingStudent}
-                    onEdit={(u) => { setSelectedStudent(u); setStudentForm({fullName: u.fullName, studentCode: u.studentCode || '', grade: u.grade || '12', password: u.password, classId: u.classId || '', className: u.className || '', academicYear: u.academicYear || ''}); setIsStudentModalOpen(true); }}
+                    onEdit={(u) => { setSelectedStudent(u); setStudentForm({fullName: u.fullName, studentCode: u.studentCode || '', sbd: u.sbd || '', grade: u.grade || '12', password: u.password, classId: u.classId || '', className: u.className || '', academicYear: u.academicYear || ''}); setIsStudentModalOpen(true); }}
                     onDelete={handleDeleteStudent} 
                     onBulkDelete={handleDeleteStudentsBatch}
                     onResetPassword={handleResetPassword}
                     onBulkAssignClass={handleBulkAssignClass}
+                    onAssignRandomSbd={handleAssignRandomSbd}
                     totalCount={studentsTotal}
                     onLoadMore={handleLoadMoreStudents}
                     isMoreLoading={isDataLoading}
@@ -1920,6 +1984,26 @@ export default function AdminDashboard() {
                 setQuizzes(prev => prev.map(q => (q.id === updated.id ? { ...q, ...updated, questions: [] } : q)));
               }}
               onClose={() => setActiveTab('quizzes')}
+            />
+          )}
+
+          {activeTab === 'paper_grader' && (
+            <PaperGraderBoard
+              quizzes={quizzes}
+              classes={classes}
+              students={students}
+              initialQuizId={activePaperQuizId}
+              onQuizUpdated={(updated) => {
+                setQuizzes(prev => prev.map(q => (q.id === updated.id ? { ...q, ...updated, questions: [] } : q)));
+              }}
+              onResultSaved={() => {
+                // Invalidate local cached results so next Bảng điểm visit fetches fresh paper results
+                setResults([]);
+              }}
+              onStudentsUpdated={(updatedList) => {
+                setStudents(updatedList);
+                setStudentsTotal(updatedList.length);
+              }}
             />
           )}
 

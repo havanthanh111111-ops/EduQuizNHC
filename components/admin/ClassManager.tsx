@@ -1613,6 +1613,7 @@ export default function ClassManager({
                         <th className="p-3.5 w-12 text-center">STT</th>
                         <th className="p-3.5">Họ và tên</th>
                         <th className="p-3.5 text-center">Mã số (MAHS)</th>
+                        <th className="p-3.5 text-center">SBD</th>
                         <th className="p-3.5 text-center">Khối</th>
                         <th className="p-3.5 text-center">Tài khoản</th>
                         <th className="p-3.5 text-center">Điểm tích lũy</th>
@@ -1648,6 +1649,11 @@ export default function ClassManager({
                             <td className="p-3.5 text-center">
                               <span className="font-mono font-bold text-blue-600 bg-blue-50 px-2 py-0.5 rounded-md text-[11px]">
                                 {s.studentCode || 'N/A'}
+                              </span>
+                            </td>
+                            <td className="p-3.5 text-center">
+                              <span className="font-mono font-bold text-emerald-700 bg-emerald-50 px-2 py-0.5 rounded-md text-[11px] tabular-nums">
+                                {s.sbd || '—'}
                               </span>
                             </td>
                             <td className="p-3.5 text-center text-slate-500 font-bold">

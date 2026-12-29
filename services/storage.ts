@@ -537,13 +537,68 @@ export const saveUsersBatch = async (users: User[]): Promise<void> => {
   invalidateCache('users_all');
   if (!supabase) throw new Error("Mất kết nối Database Cloud");
   if (users.length === 0) return;
-  const payloads = users.map(user => ({
-    id: user.id,
-    username: user.username.toLowerCase().trim(),
-    data: user
-  }));
-  const { error } = await supabase.from('users').upsert(payloads);
-  handleSupabaseError(error, "Lưu danh sách học sinh");
+  const chunkSize = 400;
+  for (let i = 0; i < users.length; i += chunkSize) {
+    const chunk = users.slice(i, i + chunkSize).map(user => ({
+      id: user.id,
+      username: user.username.toLowerCase().trim(),
+      data: sanitizeForJsonB(user)
+    }));
+    const { error } = await supabase.from('users').upsert(chunk);
+    handleSupabaseError(error, "Lưu danh sách học sinh");
+  }
+};
+
+export const generateUniqueRandomSbd = (usedSet: Set<string>): string => {
+  for (let attempt = 0; attempt < 5000; attempt++) {
+    const candidate = String(Math.floor(100000 + Math.random() * 900000));
+    if (!usedSet.has(candidate)) {
+      usedSet.add(candidate);
+      return candidate;
+    }
+  }
+  const fallback = String(Date.now()).slice(-6).padStart(6, '1');
+  usedSet.add(fallback);
+  return fallback;
+};
+
+export const assignRandomSbdForStudents = async (
+  allStudents: User[],
+  options: { targetIds?: string[]; overwriteExisting?: boolean } = {}
+): Promise<{ updatedCount: number; updatedUsers: User[] }> => {
+  const { targetIds, overwriteExisting = false } = options;
+  const targetSet = targetIds && targetIds.length > 0 ? new Set(targetIds) : null;
+
+  const usedSet = new Set<string>();
+  allStudents.forEach(s => {
+    const existingSbd = (s.sbd || '').trim();
+    if (existingSbd) {
+      if (!overwriteExisting || (targetSet && !targetSet.has(s.id))) {
+        usedSet.add(existingSbd);
+      }
+    }
+  });
+
+  const changedUsers: User[] = [];
+  const nextAllUsers = allStudents.map(s => {
+    if (s.role !== 'student') return s;
+    const inTarget = !targetSet || targetSet.has(s.id);
+    if (!inTarget) return s;
+
+    const currentSbd = (s.sbd || '').trim();
+    if (currentSbd && !overwriteExisting) return s;
+
+    const newSbd = generateUniqueRandomSbd(usedSet);
+    const updated = { ...s, sbd: newSbd };
+    changedUsers.push(updated);
+    return updated;
+  });
+
+  if (changedUsers.length > 0) {
+    await saveUsersBatch(changedUsers);
+  }
+
+  return { updatedCount: changedUsers.length, updatedUsers: nextAllUsers };
 };
 
 export const addPointsToUser = async (userId: string, points: number): Promise<void> => {

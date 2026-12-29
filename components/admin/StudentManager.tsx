@@ -5,7 +5,7 @@ import { isDatabaseConnected } from '../../services/storage';
 import { 
   Search, UserPlus, Eye, Trash2, FileSpreadsheet, Key, Edit3, Clock, 
   Medal, Info, ChevronDown, CloudCheck, Database, RefreshCw, Loader2, 
-  GraduationCap, Check, X 
+  GraduationCap, Check, X, Hash 
 } from 'lucide-react';
 
 interface StudentManagerProps {
@@ -25,6 +25,7 @@ interface StudentManagerProps {
     onDelete: (id: string, name: string) => void | Promise<void>;
     onBulkDelete: (ids: string[]) => void | Promise<void>;
     onBulkAssignClass?: (studentIds: string[], classInfo: any) => Promise<void> | void;
+    onAssignRandomSbd?: (targetIds?: string[], overwriteExisting?: boolean) => Promise<void> | void;
     onResetPassword: (user: User) => void | Promise<void>;
     totalCount: number;
     onLoadMore: () => void | Promise<void>;
@@ -35,7 +36,7 @@ const PAGE_SIZE = 20;
 
 export default function StudentManager({ 
     students, results, quizzes, classes = [], sSearch, setSSearch, sGradeFilter, setSGradeFilter, 
-    onAdd, onRefresh, onImportCsv, onViewDetail, onEdit, onDelete, onBulkDelete, onBulkAssignClass, onResetPassword,
+    onAdd, onRefresh, onImportCsv, onViewDetail, onEdit, onDelete, onBulkDelete, onBulkAssignClass, onAssignRandomSbd, onResetPassword,
     totalCount, onLoadMore, isMoreLoading
 }: StudentManagerProps) {
     const [selectedIds, setSelectedIds] = useState<string[]>([]);
@@ -47,9 +48,11 @@ export default function StudentManager({
 
     const filtered = students.filter(u => {
         const matchGrade = sGradeFilter === 'all' || u.grade === sGradeFilter;
-        const matchSearch = u.fullName.toLowerCase().includes(sSearch.toLowerCase()) || 
-                            (u.studentCode && u.studentCode.toLowerCase().includes(sSearch.toLowerCase())) ||
-                            (u.className && u.className.toLowerCase().includes(sSearch.toLowerCase()));
+        const q = sSearch.toLowerCase();
+        const matchSearch = u.fullName.toLowerCase().includes(q) || 
+                            (u.studentCode && u.studentCode.toLowerCase().includes(q)) ||
+                            (u.sbd && u.sbd.toLowerCase().includes(q)) ||
+                            (u.className && u.className.toLowerCase().includes(q));
         const matchClass = sClassFilter === 'all' || 
                            (sClassFilter === 'unassigned' && !u.classId && !u.className) ||
                            u.classId === sClassFilter ||
@@ -117,7 +120,7 @@ export default function StudentManager({
     };
 
     const handleExportCsv = () => {
-        const headers = ['Tên học sinh', 'Mã số (MAHS)', 'Khối', 'Lớp', 'Niên khóa', 'Điểm rèn (Tích lũy)', 'Thời gian luyện'];
+        const headers = ['Tên học sinh', 'Mã số (MAHS)', 'Số báo danh (SBD)', 'Khối', 'Lớp', 'Niên khóa', 'Điểm rèn (Tích lũy)', 'Thời gian luyện'];
         const rows = filtered.map(u => {
             const userResults = results.filter(r => 
                 r.studentId === u.id || 
@@ -141,6 +144,7 @@ export default function StudentManager({
             return [
                 `"${u.fullName.replace(/"/g, '""')}"`,
                 `"${(u.studentCode || 'N/A').replace(/"/g, '""')}"`,
+                `"${(u.sbd || '').replace(/"/g, '""')}"`,
                 `"${u.grade || '-'}"`,
                 `"${(u.className || 'Chưa phân lớp').replace(/"/g, '""')}"`,
                 `"${(u.academicYear || '-').replace(/"/g, '""')}"`,
@@ -167,7 +171,7 @@ export default function StudentManager({
                         <Search className="text-slate-400 shrink-0" size={16}/>
                         <input 
                             className="bg-transparent outline-none text-xs font-bold w-full placeholder:text-slate-400 text-slate-800" 
-                            placeholder="Tìm tên học sinh, MAHS hoặc lớp..." 
+                            placeholder="Tìm tên học sinh, MAHS, SBD hoặc lớp..." 
                             value={sSearch} 
                             onChange={e => setSSearch(e.target.value)} 
                         />
@@ -249,6 +253,16 @@ export default function StudentManager({
                             <FileSpreadsheet size={12}/> Nhập CSV
                             <input type="file" accept=".csv" className="hidden" onChange={onImportCsv}/>
                         </label>
+                        {onAssignRandomSbd && (
+                            <button
+                                onClick={() => onAssignRandomSbd(selectedIds.length > 0 ? selectedIds : undefined, selectedIds.length > 0)}
+                                className="flex items-center gap-1 px-2.5 py-1.5 bg-teal-600 text-white rounded-lg text-[10px] font-black uppercase hover:bg-teal-700 shadow-xs transition-all whitespace-nowrap cursor-pointer"
+                                title={selectedIds.length > 0 ? 'Tạo lại SBD ngẫu nhiên cho các học sinh đã chọn' : 'Cấp SBD ngẫu nhiên 6 chữ số cho học sinh chưa có SBD'}
+                            >
+                                <Hash size={12}/>
+                                {selectedIds.length > 0 ? `Cấp SBD (${selectedIds.length})` : 'Tạo SBD ngẫu nhiên'}
+                            </button>
+                        )}
                         <button 
                             onClick={onAdd} 
                             className="bg-slate-900 text-white px-3 py-1.5 rounded-lg text-[10px] font-black uppercase flex items-center gap-1 hover:bg-black shadow-xs transition-all whitespace-nowrap"
@@ -273,6 +287,7 @@ export default function StudentManager({
                             </th>
                             <th className="p-6">Học sinh (Cloud ID)</th>
                             <th className="p-6 text-center">Mã số (MAHS)</th>
+                            <th className="p-6 text-center">Số báo danh (SBD)</th>
                             <th className="p-6 text-center">Khối</th>
                             <th className="p-6 text-center">Lớp & Niên khóa</th>
                             <th className="p-6 text-center">Điểm tích lũy</th>
@@ -325,6 +340,13 @@ export default function StudentManager({
                                     </td>
                                     <td className="p-6 text-center">
                                         <span className="font-black uppercase text-blue-600 bg-blue-50 px-3 py-1 rounded-lg border border-blue-100 text-xs">{u.studentCode || 'N/A'}</span>
+                                    </td>
+                                    <td className="p-6 text-center">
+                                        {u.sbd ? (
+                                            <span className="font-mono font-black text-emerald-700 bg-emerald-50 px-3 py-1 rounded-lg border border-emerald-200 text-xs tabular-nums">{u.sbd}</span>
+                                        ) : (
+                                            <span className="text-slate-400 text-[11px] italic">Chưa có</span>
+                                        )}
                                     </td>
                                     <td className="p-6 text-center">
                                         <span className="font-black text-slate-500 bg-slate-100 px-3 py-1 rounded-lg text-xs">{u.grade || '-'}</span>

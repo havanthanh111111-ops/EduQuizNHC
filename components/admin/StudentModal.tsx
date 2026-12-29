@@ -9,6 +9,7 @@ interface StudentModalProps {
     form: { 
         fullName: string; 
         studentCode: string; 
+        sbd?: string;
         grade: Grade; 
         password: string;
         classId?: string;
@@ -68,19 +69,42 @@ export default function StudentModal({
                     </div>
                     <button onClick={onClose} disabled={isSaving} className="p-3 hover:bg-red-600 rounded-xl transition-colors disabled:opacity-30"><X/></button>
                 </div>
-                <div className="p-10 space-y-5">
-                    <div className="space-y-1">
-                        <div className="flex justify-between items-center">
-                            <label className="text-[10px] font-black text-blue-500 uppercase">1. Mã học sinh (MAHS)</label>
-                            {isDuplicate && <span className="text-[9px] font-black text-red-500 uppercase animate-pulse">Mã đã tồn tại!</span>}
+                <div className="p-10 space-y-4">
+                    <div className="grid grid-cols-2 gap-3">
+                        <div className="space-y-1">
+                            <div className="flex justify-between items-center">
+                                <label className="text-[10px] font-black text-blue-500 uppercase">1. Mã HS (MAHS)</label>
+                                {isDuplicate && <span className="text-[9px] font-black text-red-500 uppercase animate-pulse">Trùng!</span>}
+                            </div>
+                            <input 
+                                disabled={isSaving} 
+                                className={`w-full p-3.5 bg-slate-50 border-2 ${isDuplicate ? 'border-red-500 bg-red-50' : 'border-slate-100 focus:border-blue-500'} rounded-2xl font-black uppercase text-xs outline-none disabled:opacity-50 transition-all`} 
+                                value={form.studentCode} 
+                                onChange={e => setForm({...form, studentCode: e.target.value})} 
+                                placeholder="VD: HS11A08" 
+                            />
                         </div>
-                        <input 
-                            disabled={isSaving} 
-                            className={`w-full p-4 bg-slate-50 border-2 ${isDuplicate ? 'border-red-500 bg-red-50' : 'border-slate-100 focus:border-blue-500'} rounded-2xl font-black uppercase outline-none disabled:opacity-50 transition-all`} 
-                            value={form.studentCode} 
-                            onChange={e => setForm({...form, studentCode: e.target.value})} 
-                            placeholder="VÍ DỤ: HS001" 
-                        />
+                        <div className="space-y-1">
+                            <div className="flex justify-between items-center">
+                                <label className="text-[10px] font-black text-emerald-600 uppercase">SBD (6 số)</label>
+                                <button
+                                    type="button"
+                                    disabled={isSaving}
+                                    onClick={() => setForm({ ...form, sbd: String(Math.floor(100000 + Math.random() * 900000)) })}
+                                    className="text-[9px] font-black text-blue-600 hover:underline uppercase cursor-pointer"
+                                >
+                                    Ngẫu nhiên
+                                </button>
+                            </div>
+                            <input 
+                                disabled={isSaving}
+                                maxLength={6}
+                                className="w-full p-3.5 bg-slate-50 border-2 border-slate-100 focus:border-emerald-500 rounded-2xl font-mono font-black text-xs outline-none disabled:opacity-50 transition-all tabular-nums" 
+                                value={form.sbd || ''} 
+                                onChange={e => setForm({...form, sbd: e.target.value.replace(/\D/g, '').slice(0, 6)})} 
+                                placeholder="482917" 
+                            />
+                        </div>
                     </div>
 
                     <div className="space-y-1">

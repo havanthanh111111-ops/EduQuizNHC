@@ -6,7 +6,7 @@ import {
   CheckSquare, Square, Zap, Globe, Clock, FileEdit, AlertTriangle, Check,
   FileCode, Loader2, Calendar, Folder, FolderPlus, FolderTree, FolderInput,
   ArrowLeft, ChevronRight, BookOpen, Layers, Sparkles, LayoutGrid, List, Plus,
-  CheckCircle2, FolderX, X, Send, MessageSquare, Share2, Pencil, Presentation, Activity
+  CheckCircle2, FolderX, X, Send, MessageSquare, Share2, Pencil, Presentation, Activity, ScanLine
 } from 'lucide-react';
 import QuickAssignModal from './QuickAssignModal';
 import FolderModal from './FolderModal';
@@ -35,6 +35,7 @@ interface QuizListProps {
     onBatchMoveToFolder?: (quizIds: string[], folderId?: string, folderName?: string, chapterName?: string) => Promise<void>;
     onOpenReviewBoard?: (quizId: string) => void;
     onOpenCTTAnalysis?: (quizId: string) => void;
+    onOpenPaperGrader?: (quizId: string) => void;
     qSearch: string;
     setQSearch: React.Dispatch<React.SetStateAction<string>> | ((val: string) => void);
     qAcademicYearFilter?: string;
@@ -64,6 +65,7 @@ export default function QuizList({
     onBatchMoveToFolder,
     onOpenReviewBoard,
     onOpenCTTAnalysis,
+    onOpenPaperGrader,
     qSearch, setQSearch, qGradeFilter, setQGradeFilter,
     qChapterFilter, setQChapterFilter,
     qAcademicYearFilter = 'all',
@@ -1297,6 +1299,16 @@ export default function QuizList({
                                                         <span>CTT</span>
                                                     </button>
                                                 )}
+                                                {onOpenPaperGrader && (
+                                                    <button
+                                                        onClick={() => onOpenPaperGrader(q.id)}
+                                                        className="px-2.5 py-1.5 bg-slate-900 hover:bg-black text-white rounded-lg text-[9px] font-black uppercase flex items-center gap-1 transition-all cursor-pointer"
+                                                        title="In phiếu OMR 2025, trộn mã đề hoặc quét chấm bài giấy"
+                                                    >
+                                                        <ScanLine size={10} />
+                                                        <span>Chấm giấy</span>
+                                                    </button>
+                                                )}
                                                 <button
                                                     onClick={(e) => handleOpenZaloNotice(q, e)}
                                                     className="px-2.5 py-1.5 bg-sky-50 hover:bg-sky-600 text-sky-700 hover:text-white border border-sky-200 rounded-lg text-[9px] font-black uppercase flex items-center gap-1 transition-all cursor-pointer"
@@ -1630,6 +1642,16 @@ export default function QuizList({
                                                 >
                                                     <Activity size={11} />
                                                     <span>CTT</span>
+                                                </button>
+                                            )}
+                                            {onOpenPaperGrader && (
+                                                <button
+                                                    onClick={() => onOpenPaperGrader(q.id)}
+                                                    className="px-2.5 py-2 bg-slate-900 hover:bg-black text-white rounded-xl text-[10px] font-black uppercase flex items-center justify-center gap-1 transition-all cursor-pointer"
+                                                    title="In phiếu OMR 2025, trộn mã đề hoặc quét chấm bài giấy"
+                                                >
+                                                    <ScanLine size={11} />
+                                                    <span>Chấm giấy</span>
                                                 </button>
                                             )}
                                             <button
