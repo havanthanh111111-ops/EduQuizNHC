@@ -34,6 +34,12 @@ export default defineConfig(({ mode }) => {
       strictPort: true,
       allowedHosts: true,
       hmr: false,
+      watch: {
+        ignored: ['**/.aistudio/**', '**/dist/**', '**/public/assets/**'],
+      },
+    },
+    optimizeDeps: {
+      holdUntilCrawlEnd: false,
     },
     preview: {
       host: '0.0.0.0',

@@ -1,11 +1,12 @@
 
-import React, { useState, useEffect } from 'react';
+import React, { useState, useEffect, Suspense, lazy } from 'react';
 import { AuthState, User } from './types';
 import { initStorage, findUserByStudentCode, isDatabaseConnected } from './services/storage';
 import Auth from './components/Auth';
-import AdminDashboard from './components/admin/AdminDashboard'; 
-import StudentDashboard from './components/StudentDashboard';
 import Layout from './components/Layout';
+
+const AdminDashboard = lazy(() => import('./components/admin/AdminDashboard'));
+const StudentDashboard = lazy(() => import('./components/StudentDashboard'));
 
 const App: React.FC = () => {
   const [auth, setAuth] = useState<AuthState>({
@@ -84,11 +85,22 @@ const App: React.FC = () => {
 
   return (
     <Layout user={auth.user} onLogout={handleLogout}>
-      {auth.user.role === 'admin' ? (
-        <AdminDashboard />
-      ) : (
-        <StudentDashboard user={auth.user as User} targetQuizId={targetQuizId} />
-      )}
+      <Suspense
+        fallback={
+          <div className="min-h-[60vh] flex items-center justify-center">
+            <div className="text-center space-y-3">
+              <div className="w-10 h-10 border-4 border-blue-600 border-t-transparent rounded-full animate-spin mx-auto"></div>
+              <p className="text-xs font-bold text-slate-500">Đang tải giao diện...</p>
+            </div>
+          </div>
+        }
+      >
+        {auth.user.role === 'admin' ? (
+          <AdminDashboard />
+        ) : (
+          <StudentDashboard user={auth.user as User} targetQuizId={targetQuizId} />
+        )}
+      </Suspense>
     </Layout>
   );
 };

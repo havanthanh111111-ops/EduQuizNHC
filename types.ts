@@ -21,6 +21,7 @@ export interface User {
   role: Role;
   fullName: string;
   studentCode?: string; 
+  sbd?: string; // Số báo danh 6 chữ số chuẩn hóa dùng cho phiếu tô OMR
   grade?: Grade;
   points?: number;
   // Thông tin Lớp học & Niên khóa (có thể thay đổi qua các năm mà không đổi tài khoản)
@@ -98,6 +99,13 @@ export interface Question {
   cttStats?: CTTQuestionStats; // Chỉ số đánh giá câu hỏi thực nghiệm (CTT)
 }
 
+export interface PaperExamVariant {
+  code: string; // Mã đề 3 chữ số, VD: "001", "101"
+  questionOrder: string[]; // Thứ tự ID câu hỏi trong mã đề này
+  mcqOptionOrders: Record<string, number[]>; // questionId -> thứ tự index [0..3] cho A, B, C, D
+  createdAt: string;
+}
+
 export interface Quiz {
   id: string;
   title: string;
@@ -127,6 +135,7 @@ export interface Quiz {
   assignedClasses?: { id: string; name: string; academicYear?: string }[]; // Thông tin chi tiết lớp để hiển thị nhanh
   maxAttempts?: number; // Số lần làm bài tối đa (mặc định là 2 cho đề thi)
   allowReview?: boolean; // Cho phép học sinh xem lại đáp án & lời giải chi tiết (Mặc định: BẬT cho Luyện tập, TẮT cho Đề thi nếu GV chưa mở)
+  paperVariants?: PaperExamVariant[]; // Danh sách mã đề trộn dùng cho chấm bài giấy OMR
 }
 
 export interface Result {
