@@ -37,6 +37,15 @@ class ErrorBoundary extends Component<ErrorBoundaryProps, ErrorBoundaryState> {
 
   componentDidCatch(error: Error, errorInfo: ErrorInfo) {
     console.error("Uncaught error:", error, errorInfo);
+    const msg = String(error?.message || error || '').toLowerCase();
+    const isChunkErr =
+      msg.includes('importing a module script') ||
+      msg.includes('dynamically imported module') ||
+      msg.includes('loading chunk');
+    if (isChunkErr && typeof sessionStorage !== 'undefined' && !sessionStorage.getItem('eduquiz_eb_reload')) {
+      sessionStorage.setItem('eduquiz_eb_reload', '1');
+      window.location.reload();
+    }
   }
 
   render() {
@@ -44,11 +53,17 @@ class ErrorBoundary extends Component<ErrorBoundaryProps, ErrorBoundaryState> {
       return (
         <div style={{ padding: '20px', color: 'red', fontFamily: 'sans-serif' }}>
           <h1>Đã xảy ra lỗi! (Something went wrong)</h1>
-          <pre style={{ background: '#f0f0f0', padding: '10px', borderRadius: '5px' }}>
+          <pre style={{ background: '#f0f0f0', padding: '10px', borderRadius: '5px', whiteSpace: 'pre-wrap' }}>
             {this.state.error?.toString()}
           </pre>
-          <p>Hãy kiểm tra lại Console (F12) để xem chi tiết.</p>
-          <button onClick={() => window.location.reload()} style={{padding: '10px', cursor: 'pointer'}}>
+          <p>Nếu bạn vừa cập nhật phiên bản mới hoặc mở trên iPhone/Safari, vui lòng nhấn nút bên dưới để tải lại.</p>
+          <button
+            onClick={() => {
+              try { sessionStorage.clear(); } catch {}
+              window.location.reload();
+            }}
+            style={{ padding: '10px 16px', cursor: 'pointer', fontWeight: 'bold' }}
+          >
             Tải lại trang
           </button>
         </div>

@@ -5,8 +5,37 @@ import { initStorage, findUserByStudentCode, isDatabaseConnected } from './servi
 import Auth from './components/Auth';
 import Layout from './components/Layout';
 
-const AdminDashboard = lazy(() => import('./components/admin/AdminDashboard'));
-const StudentDashboard = lazy(() => import('./components/StudentDashboard'));
+const lazyWithRetry = <T extends React.ComponentType<any>>(
+  importer: () => Promise<{ default: T }>,
+  chunkKey: string
+) =>
+  lazy(async () => {
+    const delays = [400, 1000];
+    let lastError: unknown;
+    for (let attempt = 0; attempt <= delays.length; attempt++) {
+      try {
+        const mod = await importer();
+        if (typeof sessionStorage !== 'undefined') {
+          sessionStorage.removeItem(`eduquiz_chunk_reload_${chunkKey}`);
+        }
+        return mod;
+      } catch (err) {
+        lastError = err;
+        if (attempt < delays.length) {
+          await new Promise(resolve => setTimeout(resolve, delays[attempt]));
+        }
+      }
+    }
+    if (typeof sessionStorage !== 'undefined' && !sessionStorage.getItem(`eduquiz_chunk_reload_${chunkKey}`)) {
+      sessionStorage.setItem(`eduquiz_chunk_reload_${chunkKey}`, '1');
+      window.location.reload();
+      return new Promise<{ default: T }>(() => {});
+    }
+    throw lastError;
+  });
+
+const AdminDashboard = lazyWithRetry(() => import('./components/admin/AdminDashboard'), 'admin');
+const StudentDashboard = lazyWithRetry(() => import('./components/StudentDashboard'), 'student');
 
 const App: React.FC = () => {
   const [auth, setAuth] = useState<AuthState>({

@@ -35,17 +35,27 @@ export default defineConfig(({ mode }) => {
       allowedHosts: true,
       hmr: false,
       watch: {
-        ignored: ['**/.aistudio/**', '**/dist/**', '**/public/assets/**'],
+        ignored: ['**/.aistudio/**', '**/dist/**', '**/public/assets/**', '**/node_modules/**'],
       },
     },
     optimizeDeps: {
       holdUntilCrawlEnd: false,
+      entries: [
+        'index.html',
+        'index.tsx',
+        'App.tsx',
+        'components/Auth.tsx',
+        'components/Layout.tsx',
+      ],
     },
     preview: {
       host: '0.0.0.0',
       port: 3000,
       strictPort: true,
       allowedHosts: true,
+    },
+    build: {
+      target: ['es2020', 'safari14'],
     },
   }
 })

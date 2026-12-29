@@ -24,7 +24,7 @@ import { DocxExtractResult, attachDocxImagesToQuestions } from '../../services/d
 import { normalizeFullText } from '../../services/vietnameseFixer';
 import { Quiz, User, Result, Chapter, Question, QuestionType, QuestionLevel, Grade, QuizType, Role, ClassRoom, QuizFolder, Lesson } from '../../types';
 import { v4 as uuidv4 } from 'uuid';
-import React, { useState, useEffect, useCallback, useMemo, useRef, Suspense, lazy } from 'react';
+import React, { useState, useEffect, useCallback, useMemo, useRef } from 'react';
 import Papa from 'papaparse';
 import { 
   LayoutDashboard, Users, BarChart3, ShieldAlert, Sparkles, FolderTree, 
@@ -33,27 +33,26 @@ import {
 } from 'lucide-react';
 
 import QuizList, { QuizStatusFilter } from './QuizList';
+import QuizEditor from './QuizEditor';
+import StudentManager from './StudentManager';
+import ResultsBoard from './ResultsBoard';
+import ExamMonitor from './ExamMonitor';
+import ChapterManager from './ChapterManager';
+import LessonManager from './LessonManager';
+import QuestionBank from './QuestionBank';
+import AIRenderer from './AIRenderer';
+import ClassManager from './ClassManager';
+import QuestionReviewBoard from './QuestionReviewBoard';
+import CTTAnalysisBoard from './CTTAnalysisBoard';
+import PaperGraderBoard from './PaperGraderBoard';
 import BankQuestionModal from './BankQuestionModal';
 import StudentModal from './StudentModal';
 import StudentDetailModal from './StudentDetailModal';
 import ResultHistoryModal from './ResultHistoryModal';
 import ResultDetailModal from './ResultDetailModal';
+import QuizPreviewModal from './QuizPreviewModal';
+import SyncBankModal from './SyncBankModal';
 import { Presentation, Tv, Pencil, Activity, ScanLine } from 'lucide-react';
-
-const QuizEditor = lazy(() => import('./QuizEditor'));
-const StudentManager = lazy(() => import('./StudentManager'));
-const ResultsBoard = lazy(() => import('./ResultsBoard'));
-const ExamMonitor = lazy(() => import('./ExamMonitor'));
-const ChapterManager = lazy(() => import('./ChapterManager'));
-const LessonManager = lazy(() => import('./LessonManager'));
-const QuestionBank = lazy(() => import('./QuestionBank'));
-const AIRenderer = lazy(() => import('./AIRenderer'));
-const ClassManager = lazy(() => import('./ClassManager'));
-const QuestionReviewBoard = lazy(() => import('./QuestionReviewBoard'));
-const CTTAnalysisBoard = lazy(() => import('./CTTAnalysisBoard'));
-const PaperGraderBoard = lazy(() => import('./PaperGraderBoard'));
-const QuizPreviewModal = lazy(() => import('./QuizPreviewModal'));
-const SyncBankModal = lazy(() => import('./SyncBankModal'));
 
 type AdminTab = 'quizzes' | 'classes' | 'students' | 'results' | 'ctt' | 'paper_grader' | 'monitor' | 'chapters' | 'lessons' | 'bank' | 'ai' | 'review';
 
@@ -1743,12 +1742,6 @@ export default function AdminDashboard() {
             </div>
           )}
 
-          <Suspense fallback={
-            <div className="py-24 flex flex-col items-center justify-center gap-3 text-slate-400">
-              <Loader2 className="animate-spin text-blue-600" size={32} />
-              <p className="text-[11px] font-black uppercase tracking-widest">Đang tải phân hệ...</p>
-            </div>
-          }>
           {activeTab === 'quizzes' && (
             isEditingQuiz ? (
               <>
@@ -2094,7 +2087,6 @@ export default function AdminDashboard() {
                 />
             </div>
           )}
-          </Suspense>
         </div>
       </main>
 
@@ -2115,22 +2107,16 @@ export default function AdminDashboard() {
       {viewingStudent && <StudentDetailModal student={viewingStudent} results={results} quizzes={quizzes} onClose={() => setViewingStudent(null)} onViewResult={handleViewResultDetail} />}
       {historyData && <ResultHistoryModal isOpen={true} {...historyData} onClose={() => setHistoryData(null)} onViewDetail={handleViewResultDetail} onDeleteOne={(r) => deleteResult(r.id).then(() => loadTabData('results'))} />}
       {selectedResultDetail && <ResultDetailModal isOpen={true} result={selectedResultDetail.result} quiz={selectedResultDetail.quiz} onClose={() => setSelectedResultDetail(null)} />}
-      {previewQuiz && (
-        <Suspense fallback={null}>
-          <QuizPreviewModal quiz={previewQuiz} onClose={() => setPreviewQuiz(null)} />
-        </Suspense>
-      )}
+      {previewQuiz && <QuizPreviewModal quiz={previewQuiz} onClose={() => setPreviewQuiz(null)} />}
       
       {isSyncBankModalOpen && (
-        <Suspense fallback={null}>
-          <SyncBankModal 
-            isOpen={isSyncBankModalOpen} 
-            onClose={() => setIsSyncBankModalOpen(false)} 
-            onSync={handleSyncBank} 
-            isSyncing={isSyncing} 
-            quizzes={quizzes} 
-          />
-        </Suspense>
+        <SyncBankModal 
+          isOpen={isSyncBankModalOpen} 
+          onClose={() => setIsSyncBankModalOpen(false)} 
+          onSync={handleSyncBank} 
+          isSyncing={isSyncing} 
+          quizzes={quizzes} 
+        />
       )}
       
       {isBankOpen && (
@@ -2163,11 +2149,6 @@ export default function AdminDashboard() {
                             <p className="mt-4 text-[10px] font-black uppercase text-slate-400">Đang tải Ngân hàng câu hỏi từ Cloud...</p>
                         </div>
                     ) : (
-                        <Suspense fallback={
-                          <div className="py-20 text-center">
-                            <Loader2 className="animate-spin mx-auto text-blue-500" size={40}/>
-                          </div>
-                        }>
                         <QuestionBank 
                             questions={allAvailableQuestions} 
                             chapters={chapters}
@@ -2190,7 +2171,6 @@ export default function AdminDashboard() {
                                 setActiveTab('ai');
                             }}
                         />
-                        </Suspense>
                     )}
                 </div>
              </div>
