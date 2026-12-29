@@ -8,6 +8,7 @@ import {
   OMRScanRawResult,
   OMRTemplateType,
   PaperGradeSummary,
+  TEMPLATE_ANCHORS,
   buildPaperResultRecord,
   gradeOMRAgainstQuiz,
   matchStudentFromOMR,
@@ -186,8 +187,16 @@ export default function PaperGraderBoard({
       return;
     }
 
+    const isPortraitViewport =
+      typeof window !== 'undefined' ? window.innerHeight >= window.innerWidth : true;
+    const videoConstraints: MediaTrackConstraints = {
+      facingMode: { ideal: 'environment' },
+      width: { ideal: isPortraitViewport ? 1440 : 1920 },
+      height: { ideal: isPortraitViewport ? 1920 : 1440 },
+    };
+
     navigator.mediaDevices
-      .getUserMedia({ video: { facingMode: 'environment', width: { ideal: 1920 }, height: { ideal: 1080 } } })
+      .getUserMedia({ video: videoConstraints, audio: false })
       .then(stream => {
         if (cancelled) {
           stream.getTracks().forEach(t => t.stop());
@@ -721,12 +730,21 @@ export default function PaperGraderBoard({
           />
 
           <button
-            onClick={() => setIsCameraOpen(true)}
+            onClick={() => captureInputRef.current?.click()}
             disabled={Boolean(scanProgress)}
             className="px-3.5 py-2.5 bg-slate-900 hover:bg-black text-white rounded-xl text-xs font-semibold flex items-center gap-1.5 whitespace-nowrap cursor-pointer disabled:opacity-50"
           >
             <Camera size={14} />
-            Chụp Camera
+            Chụp bằng ĐT
+          </button>
+
+          <button
+            onClick={() => setIsCameraOpen(true)}
+            disabled={Boolean(scanProgress)}
+            className="px-3.5 py-2.5 bg-white border border-slate-200 hover:bg-slate-50 text-slate-800 rounded-xl text-xs font-semibold flex items-center gap-1.5 whitespace-nowrap cursor-pointer disabled:opacity-50"
+          >
+            <Camera size={14} className="text-slate-600" />
+            Camera trực tiếp
           </button>
 
           {items.length > 0 && (
@@ -818,7 +836,7 @@ export default function PaperGraderBoard({
             onChange={e => setExamCodeOverride(e.target.value)}
             className="w-full px-3 py-2 text-xs font-medium border border-slate-200 rounded-xl bg-white focus:outline-none focus:border-blue-500 tabular-nums"
           >
-            <option value="AUTO">Tự đọc trên phiếu / QR</option>
+              <option value="AUTO">Tự đọc trên phiếu / QR</option>
             <option value="000">Dùng thứ tự gốc của Đề (000)</option>
             {(fullQuiz?.paperVariants || []).map(v => (
               <option key={v.code} value={v.code}>
@@ -827,6 +845,28 @@ export default function PaperGraderBoard({
             ))}
           </select>
         </div>
+
+        {fullQuiz && (
+          <div className="sm:col-span-2 lg:col-span-4 pt-2 border-t border-slate-100 flex flex-wrap items-center justify-between gap-2 text-[11px] text-slate-600 tabular-nums">
+            <span>
+              Cấu trúc đề đang chọn:{' '}
+              <b className="text-slate-900">
+                {(fullQuiz.questions || []).filter(q => q.type === 'mcq').length} câu Phần I (TN)
+              </b>
+              {' • '}
+              <b className="text-slate-900">
+                {(fullQuiz.questions || []).filter(q => q.type === 'group-tf').length} câu Phần II (Đúng/Sai)
+              </b>
+              {' • '}
+              <b className="text-slate-900">
+                {(fullQuiz.questions || []).filter(q => q.type === 'short').length} câu Phần III (TLN)
+              </b>
+            </span>
+            <span className="text-slate-500">
+              Trên iPhone/ĐT nên dùng <b>Chụp bằng ĐT</b> để lấy ảnh gốc đủ nét cả 3 phần.
+            </span>
+          </div>
+        )}
       </div>
 
       {/* Progress / Feedback */}
@@ -914,6 +954,14 @@ export default function PaperGraderBoard({
             >
               <ImagePlus size={14} />
               Tải ảnh bài làm ngay
+            </button>
+            <button
+              onClick={() => captureInputRef.current?.click()}
+              disabled={Boolean(scanProgress)}
+              className="px-4 py-2.5 bg-slate-900 hover:bg-black text-white rounded-xl text-xs font-semibold flex items-center gap-1.5 cursor-pointer disabled:opacity-50"
+            >
+              <Camera size={14} />
+              Chụp trực tiếp trên ĐT
             </button>
           </div>
         </div>
@@ -1139,6 +1187,20 @@ export default function PaperGraderBoard({
                         viewBox={`0 0 ${CANONICAL_W} ${CANONICAL_H}`}
                         className="absolute inset-0 w-full h-full pointer-events-none"
                       >
+                        {/* 4 điểm định vị góc sau căn phẳng */}
+                        {TEMPLATE_ANCHORS[selectedItem.raw.templateUsed].map((pt, idx) => (
+                          <g key={`anchor_${idx}`}>
+                            <circle
+                              cx={pt.x * CANONICAL_W}
+                              cy={pt.y * CANONICAL_H}
+                              r={16}
+                              fill="none"
+                              stroke="#2563eb"
+                              strokeWidth={2.5}
+                              strokeDasharray="4 3"
+                            />
+                          </g>
+                        ))}
                         {selectedItem.graded?.details.map(det => {
                           if (det.paperSection === 'mcq') {
                             const qIdx = det.paperNumber - 1;
@@ -1238,6 +1300,45 @@ export default function PaperGraderBoard({
                           }
                           return null;
                         })}
+
+                        {/* Nếu đề hiện tại thiếu Phần II hoặc Phần III, vẫn hiển thị ô đã tô đọc được trên phiếu */}
+                        {(!selectedItem.graded || !selectedItem.graded.details.some(d => d.paperSection === 'group-tf')) &&
+                          selectedItem.raw.part2Bubbles.map((qBubbles, qIdx) =>
+                            qBubbles.map((pair, sIdx) =>
+                              pair
+                                .filter(b => b.selected)
+                                .map((b, tfIdx) => (
+                                  <circle
+                                    key={`raw_p2_${qIdx}_${sIdx}_${tfIdx}`}
+                                    cx={b.x * CANONICAL_W}
+                                    cy={b.y * CANONICAL_H}
+                                    r={12}
+                                    fill="rgba(37,99,235,0.2)"
+                                    stroke="#2563eb"
+                                    strokeWidth={2.5}
+                                  />
+                                ))
+                            )
+                          )}
+
+                        {(!selectedItem.graded || !selectedItem.graded.details.some(d => d.paperSection === 'short')) &&
+                          selectedItem.raw.part3Bubbles.map((qCols, qIdx) =>
+                            qCols.map((col, cIdx) =>
+                              col
+                                .filter(b => b.selected)
+                                .map((b, bi) => (
+                                  <circle
+                                    key={`raw_p3_${qIdx}_${cIdx}_${bi}`}
+                                    cx={b.x * CANONICAL_W}
+                                    cy={b.y * CANONICAL_H}
+                                    r={11.5}
+                                    fill="rgba(37,99,235,0.2)"
+                                    stroke="#2563eb"
+                                    strokeWidth={2.5}
+                                  />
+                                ))
+                            )
+                          )}
                       </svg>
                     </div>
                   ) : (
@@ -1361,23 +1462,44 @@ export default function PaperGraderBoard({
 
                 {/* Right Question-by-Question Answer Editor */}
                 <div className="lg:col-span-6 space-y-4">
-                  <div className="border border-slate-200 rounded-xl p-3.5 bg-slate-50 flex items-center justify-between">
-                    <div>
-                      <div className="text-xs font-bold text-slate-900">
-                        {students.find(s => s.id === selectedItem.matchedStudentId)?.fullName ||
-                          'Chưa xác định học sinh'}
+                  <div className="border border-slate-200 rounded-xl p-3.5 bg-slate-50 space-y-2">
+                    <div className="flex items-center justify-between">
+                      <div>
+                        <div className="text-xs font-bold text-slate-900">
+                          {students.find(s => s.id === selectedItem.matchedStudentId)?.fullName ||
+                            'Chưa xác định học sinh'}
+                        </div>
+                        <div className="text-[11px] text-slate-500 mt-0.5 tabular-nums">
+                          Mã đề: <b>{selectedItem.resolvedExamCode}</b> • SBD đọc: {selectedItem.raw.sbdDigits}
+                        </div>
                       </div>
-                      <div className="text-[11px] text-slate-500 mt-0.5 tabular-nums">
-                        Mã đề: <b>{selectedItem.resolvedExamCode}</b> • SBD đọc: {selectedItem.raw.sbdDigits}
+                      <div className="text-right">
+                        <div className="text-[11px] font-medium text-slate-500">Tổng điểm</div>
+                        <div className="text-xl font-bold text-blue-700 tabular-nums">
+                          {selectedItem.graded
+                            ? `${selectedItem.graded.score.toFixed(2)} / ${selectedItem.graded.maxScore}`
+                            : '—'}
+                        </div>
                       </div>
                     </div>
-                    <div className="text-right">
-                      <div className="text-[11px] font-medium text-slate-500">Tổng điểm</div>
-                      <div className="text-xl font-bold text-blue-700 tabular-nums">
-                        {selectedItem.graded
-                          ? `${selectedItem.graded.score.toFixed(2)} / ${selectedItem.graded.maxScore}`
-                          : '—'}
-                      </div>
+                    <div className="pt-2 border-t border-slate-200/80 flex flex-wrap items-center justify-between gap-2 text-[11px] tabular-nums">
+                      <span
+                        className={
+                          selectedItem.raw.cornersAutoDetected
+                            ? 'text-emerald-700 font-semibold'
+                            : 'text-amber-700 font-semibold'
+                        }
+                      >
+                        {selectedItem.raw.cornersAutoDetected
+                          ? 'Đã khớp 4 góc định vị'
+                          : 'Chưa khớp 4 góc — hãy Chỉnh 4 góc thủ công'}
+                      </span>
+                      <span className="text-slate-600">
+                        Đọc được trên phiếu: P1{' '}
+                        <b>{selectedItem.part1Answers.filter(Boolean).length}/40</b> • P2{' '}
+                        <b>{selectedItem.part2Answers.filter(q => q.some(Boolean)).length}/8</b> • P3{' '}
+                        <b>{selectedItem.part3Answers.filter(Boolean).length}/6</b>
+                      </span>
                     </div>
                   </div>
 
@@ -1573,6 +1695,47 @@ export default function PaperGraderBoard({
                           </div>
                         </div>
                       )}
+                    {/* Hiển thị phần đọc thô Phần II & Phần III nếu đề đang chọn chưa có câu hỏi phần này */}
+                    {(!selectedItem.graded ||
+                      !selectedItem.graded.details.some(d => d.paperSection === 'group-tf') ||
+                      !selectedItem.graded.details.some(d => d.paperSection === 'short')) &&
+                      (selectedItem.part2Answers.some(q => q.some(Boolean)) ||
+                        selectedItem.part3Answers.some(Boolean)) && (
+                        <div className="border border-blue-200 bg-blue-50/50 rounded-xl p-3 space-y-2 text-xs">
+                          <div className="font-bold text-blue-900">
+                            Dữ liệu đọc thô trên phiếu (Đề đang chọn chỉ có{' '}
+                            {(fullQuiz?.questions || []).filter(q => q.type === 'mcq').length} câu TN)
+                          </div>
+                          {(!selectedItem.graded ||
+                            !selectedItem.graded.details.some(d => d.paperSection === 'group-tf')) &&
+                            selectedItem.part2Answers.some(q => q.some(Boolean)) && (
+                              <div className="text-[11px] text-slate-700 tabular-nums">
+                                <span className="font-semibold">Phần II (Đúng/Sai): </span>
+                                {selectedItem.part2Answers
+                                  .map((row, idx) =>
+                                    row.some(Boolean)
+                                      ? `C${idx + 1}: ${row
+                                          .map(v => (v === 'True' ? 'Đ' : v === 'False' ? 'S' : v === 'MULTI' ? '?' : '-'))
+                                          .join('')}`
+                                      : null
+                                  )
+                                  .filter(Boolean)
+                                  .join(' • ')}
+                              </div>
+                            )}
+                          {(!selectedItem.graded ||
+                            !selectedItem.graded.details.some(d => d.paperSection === 'short')) &&
+                            selectedItem.part3Answers.some(Boolean) && (
+                              <div className="text-[11px] text-slate-700 tabular-nums">
+                                <span className="font-semibold">Phần III (Trả lời ngắn): </span>
+                                {selectedItem.part3Answers
+                                  .map((v, idx) => (v ? `C${idx + 1}: ${v}` : null))
+                                  .filter(Boolean)
+                                  .join(' • ')}
+                              </div>
+                            )}
+                        </div>
+                      )}
                   </div>
                 </div>
               </div>
@@ -1615,7 +1778,16 @@ export default function PaperGraderBoard({
               </button>
             </div>
 
-            <div className="p-4 bg-slate-950 flex flex-col items-center">
+            <div className="p-4 bg-slate-950 flex flex-col items-center gap-2">
+              <div className="w-full px-3 py-2 rounded-lg bg-blue-950/70 border border-blue-800/70 text-[11px] text-blue-100 flex items-center justify-between gap-2">
+                <span>Trên iPhone/ĐT nên dùng <b>Camera gốc ĐT</b> để ảnh 12MP lấy nét rõ cả 3 phần.</span>
+                <button
+                  onClick={() => captureInputRef.current?.click()}
+                  className="px-2.5 py-1 bg-blue-600 hover:bg-blue-500 text-white rounded-md font-semibold whitespace-nowrap cursor-pointer"
+                >
+                  Dùng Camera gốc ĐT
+                </button>
+              </div>
               {cameraError ? (
                 <div className="py-12 text-center text-xs text-red-300">{cameraError}</div>
               ) : (
@@ -1627,10 +1799,12 @@ export default function PaperGraderBoard({
                     muted
                     className="max-h-[62vh] w-auto rounded-xl"
                   />
-                  <div className="absolute inset-6 border-2 border-dashed border-white/60 rounded-lg pointer-events-none flex items-end justify-center pb-2">
-                    <span className="text-[11px] bg-black/60 text-white px-2.5 py-1 rounded">
-                      Canh 4 góc tờ phiếu nằm gọn trong khung hình
-                    </span>
+                  <div className="absolute inset-0 pointer-events-none flex items-center justify-center p-4">
+                    <div className="h-full max-h-[58vh] aspect-[1400/1980] border-2 border-dashed border-emerald-400/80 rounded-lg flex items-end justify-center pb-2 bg-black/5">
+                      <span className="text-[11px] bg-black/70 text-white px-2.5 py-1 rounded text-center">
+                        Đưa đủ cả 4 ô vuông đen 4 góc (Phần I, II, III) vào khung A4
+                      </span>
+                    </div>
                   </div>
                 </div>
               )}
@@ -1642,7 +1816,7 @@ export default function PaperGraderBoard({
                 className="px-3.5 py-2 bg-slate-100 hover:bg-slate-200 text-slate-800 rounded-xl text-xs font-semibold flex items-center gap-1.5 cursor-pointer"
               >
                 <Camera size={14} />
-                Mở Camera điện thoại / Chọn ảnh
+                Mở Camera gốc ĐT / Chọn ảnh
               </button>
               <div className="flex items-center gap-2.5">
                 <button
