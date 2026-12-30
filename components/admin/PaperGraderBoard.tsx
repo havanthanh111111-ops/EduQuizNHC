@@ -823,6 +823,7 @@ export default function PaperGraderBoard({
           >
             <option value="auto">Tự động nhận diện</option>
             <option value="eduquiz_2025">Phiếu in từ EduQuiz 2025</option>
+            <option value="school_8sbd_2025">Phiếu A4 8 SBD - 4 Mã đề (001-A4-8SBD-4MD)</option>
             <option value="school_2025">Phiếu giấy trường (Bộ GD 2025)</option>
           </select>
         </div>
@@ -1143,7 +1144,13 @@ export default function PaperGraderBoard({
                     Soi phiếu & Sửa đáp án: {selectedItem.fileName}
                   </h3>
                   <span className="text-xs text-slate-500 tabular-nums">
-                    ({selectedItem.raw.templateUsed === 'eduquiz_2025' ? 'Mẫu EduQuiz 2025' : 'Mẫu trường 2025'})
+                    (
+                    {selectedItem.raw.templateUsed === 'eduquiz_2025'
+                      ? 'Mẫu EduQuiz 2025'
+                      : selectedItem.raw.templateUsed === 'school_8sbd_2025'
+                      ? 'Mẫu 8 SBD - 4 Mã đề'
+                      : 'Mẫu trường 2025'}
+                    )
                   </span>
                 </div>
 
