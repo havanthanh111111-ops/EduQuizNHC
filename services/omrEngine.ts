@@ -2,7 +2,7 @@ import jsQR from 'jsqr';
 import { PaperExamVariant, Question, Quiz, Result, User } from '../types';
 import { shuffleArray, shuffleQuestionsByParts } from './quizShuffler';
 
-export type OMRTemplateType = 'eduquiz_2025' | 'school_2025';
+export type OMRTemplateType = 'eduquiz_2025' | 'school_8sbd_2025' | 'school_2025';
 
 export interface Point2D {
   x: number; // Normalized 0..1 relative to image width
@@ -33,8 +33,8 @@ export interface OMRScanRawResult {
   qrRaw: string | null;
   qrStudentCode: string | null;
   qrExamCode: string | null;
-  sbdDigits: string; // 6 chars, '?' if unread/ambiguous
-  examCodeDigits: string; // 3 chars, '?' if unread/ambiguous
+  sbdDigits: string; // 6 or 8 chars depending on template, '?' if unread/ambiguous
+  examCodeDigits: string; // 3 or 4 chars depending on template, '?' if unread/ambiguous
   part1Answers: (string | null)[]; // length 40: 'A' | 'B' | 'C' | 'D' | 'MULTI' | null
   part1Bubbles: OMRBubbleSample[][]; // 40 x 4
   part2Answers: (('True' | 'False' | 'MULTI' | null)[])[]; // 8 x 4 (a,b,c,d)
@@ -79,6 +79,12 @@ export const CANONICAL_H = 1980; // Tỉ lệ A4 (1 : 1.414)
 export const TEMPLATE_ANCHORS: Record<OMRTemplateType, [Point2D, Point2D, Point2D, Point2D]> = {
   eduquiz_2025: [
     { x: 0.032, y: 0.032 }, // TL square center
+    { x: 0.968, y: 0.032 }, // TR square center
+    { x: 0.032, y: 0.968 }, // BL square center
+    { x: 0.968, y: 0.968 }, // BR square center
+  ],
+  school_8sbd_2025: [
+    { x: 0.032, y: 0.032 }, // TL square center (same canonical frame)
     { x: 0.968, y: 0.032 }, // TR square center
     { x: 0.032, y: 0.968 }, // BL square center
     { x: 0.968, y: 0.968 }, // BR square center
@@ -133,6 +139,72 @@ export const PART3_Y = [
 ];
 
 export const PART3_ROW_CHARS = ['-', ',', '0', '1', '2', '3', '4', '5', '6', '7', '8', '9'];
+
+export interface OMRGridDefinition {
+  sbdX: number[];
+  examCodeX: number[];
+  identityY: number[];
+  part1ColsX: number[][];
+  part2ColsX: number[][];
+  part1Y: number[];
+  part2Y: number[];
+  part3ColsX: number[][];
+  part3Y: number[];
+  bubbleRadiusRatio: number;
+}
+
+const DEFAULT_2025_GRID: OMRGridDefinition = {
+  sbdX: SBD_X,
+  examCodeX: EXAM_CODE_X,
+  identityY: IDENTITY_Y,
+  part1ColsX: BLOCK_COLS_X,
+  part2ColsX: BLOCK_COLS_X,
+  part1Y: PART1_Y,
+  part2Y: PART2_Y,
+  part3ColsX: PART3_COLS_X,
+  part3Y: PART3_Y,
+  bubbleRadiusRatio: 0.0072,
+};
+
+// Mẫu phiếu A4 8 SBD - 4 Mã đề - 40 TN - 8 Đ/S - 6 TLN (mã in góc dưới: 001-A4-8SBD-4MD-40-8-6)
+const SCHOOL_8SBD_2025_GRID: OMRGridDefinition = {
+  sbdX: [0.6527, 0.6765, 0.7006, 0.7245, 0.7485, 0.7725, 0.7967, 0.8208],
+  examCodeX: [0.8744, 0.8984, 0.9226, 0.9467],
+  identityY: [0.1156, 0.1348, 0.1539, 0.1738, 0.1926, 0.2118, 0.2314, 0.2500, 0.2691, 0.2881],
+  part1ColsX: [
+    [0.1070, 0.1472, 0.1868, 0.2265],
+    [0.3438, 0.3825, 0.4210, 0.4597],
+    [0.5750, 0.6138, 0.6525, 0.6910],
+    [0.8078, 0.8461, 0.8848, 0.9240],
+  ],
+  part2ColsX: [
+    [0.1068, 0.1460, 0.1857, 0.2253],
+    [0.3429, 0.3818, 0.4206, 0.4592],
+    [0.5750, 0.6138, 0.6529, 0.6917],
+    [0.8089, 0.8482, 0.8864, 0.9257],
+  ],
+  part1Y: [0.3578, 0.3747, 0.3916, 0.4084, 0.4252, 0.4421, 0.4588, 0.4757, 0.4921, 0.5094],
+  part2Y: [0.5943, 0.6110, 0.6280, 0.6451],
+  part3ColsX: [
+    [0.0999, 0.1234, 0.1479, 0.1718],
+    [0.2483, 0.2730, 0.2971, 0.3209],
+    [0.3969, 0.4212, 0.4455, 0.4694],
+    [0.5459, 0.5693, 0.5944, 0.6178],
+    [0.6934, 0.7183, 0.7425, 0.7666],
+    [0.8417, 0.8657, 0.8889, 0.9132],
+  ],
+  part3Y: [
+    0.7370, 0.7545, 0.7719, 0.7895, 0.8076, 0.8252,
+    0.8429, 0.8604, 0.8784, 0.8954, 0.9132, 0.9299,
+  ],
+  bubbleRadiusRatio: 0.0080,
+};
+
+export const TEMPLATE_GRIDS: Record<OMRTemplateType, OMRGridDefinition> = {
+  eduquiz_2025: DEFAULT_2025_GRID,
+  school_8sbd_2025: SCHOOL_8SBD_2025_GRID,
+  school_2025: DEFAULT_2025_GRID,
+};
 
 // ============================================================================
 // 2. XỬ LÝ ẢNH & BIẾN ĐỔI PHỐI CẢNH (HOMOGRAPHY) KHÔNG CẦN THƯ VIỆN NGOÀI
@@ -474,7 +546,7 @@ export const detectSheetCorners = (
 
             // Kiểm tra tương thích hình học riêng của từng mẫu phiếu
             const skewXExpected = tr.cx - tl.cx - (br.cx - bl.cx);
-            if (targetTpl === 'eduquiz_2025') {
+            if (targetTpl === 'eduquiz_2025' || targetTpl === 'school_8sbd_2025') {
               const allSquares = tl.isSquareLike && tr.isSquareLike && bl.isSquareLike && br.isSquareLike;
               if (!allSquares) continue;
               if (Math.abs(skewXExpected) > 0.18) continue;
@@ -490,7 +562,7 @@ export const detectSheetCorners = (
             const expectedMarkerArea = Math.pow(avgWpx * 0.021, 2);
             const areaRatioToExpected = avgCnt / Math.max(10, expectedMarkerArea);
             const markerSizeFit =
-              targetTpl === 'eduquiz_2025'
+              targetTpl === 'eduquiz_2025' || targetTpl === 'school_8sbd_2025'
                 ? Math.max(0.35, 1 - Math.min(0.65, Math.abs(Math.log2(Math.max(0.25, areaRatioToExpected))) * 0.45))
                 : 1;
 
@@ -708,6 +780,74 @@ const pickGroupChoice = (scores: number[], minAbsThreshold = 0.22): { indices: n
   };
 };
 
+// Phân biệt tự động 2 mẫu phiếu cùng có 4 ô vuông đen ở 4 góc (eduquiz_2025 vs school_8sbd_2025)
+const scoreTemplateRingFit = (
+  data: Uint8ClampedArray,
+  w: number,
+  h: number,
+  grid: OMRGridDefinition,
+  rPx: number
+): number => {
+  const lumAt = (x: number, y: number) => {
+    const ix = Math.min(w - 1, Math.max(0, Math.round(x)));
+    const iy = Math.min(h - 1, Math.max(0, Math.round(y)));
+    const i = (iy * w + ix) * 4;
+    return 0.299 * data[i] + 0.587 * data[i + 1] + 0.114 * data[i + 2];
+  };
+
+  const sampleRingDrop = (nx: number, ny: number): number => {
+    const cx = nx * w;
+    const cy = ny * h;
+    let ringSum = 0;
+    let bgSum = 0;
+    for (let a = 0; a < 8; a++) {
+      const ang = (a * Math.PI) / 4;
+      const ca = Math.cos(ang);
+      const sa = Math.sin(ang);
+      ringSum += lumAt(cx + ca * rPx, cy + sa * rPx);
+      bgSum += lumAt(cx + ca * (rPx + 5.5), cy + sa * (rPx + 5.5));
+    }
+    return (bgSum - ringSum) / 8;
+  };
+
+  let sum = 0;
+  let cnt = 0;
+  // Dùng các cột/hàng khác biệt nhất giữa 2 mẫu: SBD + Mã đề + Phần I + Phần III
+  for (const x of [grid.sbdX[0], grid.sbdX[1], grid.sbdX[grid.sbdX.length - 1], grid.examCodeX[grid.examCodeX.length - 1]]) {
+    for (const y of [grid.identityY[1], grid.identityY[5], grid.identityY[8]]) {
+      sum += sampleRingDrop(x, y);
+      cnt++;
+    }
+  }
+  for (let b = 0; b < 4; b++) {
+    for (const x of [grid.part1ColsX[b][0], grid.part1ColsX[b][3]]) {
+      for (const y of [grid.part1Y[0], grid.part1Y[5], grid.part1Y[9]]) {
+        sum += sampleRingDrop(x, y);
+        cnt++;
+      }
+    }
+  }
+  for (const qIdx of [0, 2, 4, 5]) {
+    for (const x of [grid.part3ColsX[qIdx][0], grid.part3ColsX[qIdx][3]]) {
+      for (const y of [grid.part3Y[3], grid.part3Y[7], grid.part3Y[10]]) {
+        sum += sampleRingDrop(x, y);
+        cnt++;
+      }
+    }
+  }
+  return cnt > 0 ? sum / cnt : 0;
+};
+
+const classifySquareMarkerTemplate = (
+  data: Uint8ClampedArray,
+  w: number,
+  h: number
+): 'eduquiz_2025' | 'school_8sbd_2025' => {
+  const eduScore = scoreTemplateRingFit(data, w, h, TEMPLATE_GRIDS.eduquiz_2025, 10.5);
+  const s8Score = scoreTemplateRingFit(data, w, h, TEMPLATE_GRIDS.school_8sbd_2025, 12.0);
+  return s8Score > eduScore + 4 ? 'school_8sbd_2025' : 'eduquiz_2025';
+};
+
 // ============================================================================
 // 3. QUÉT PHIẾU HOÀN CHỈNH TỪ ẢNH GỐC HOẶC 4 GÓC ĐÃ CHỈNH TAY
 // ============================================================================
@@ -848,7 +988,8 @@ export async function scanOMRSheetImage(
     if (rotFit) detected = rotFit;
   }
 
-  const templateUsed = options.template && options.template !== 'auto' ? options.template : detected.templateUsed;
+  let templateUsed: OMRTemplateType =
+    options.template && options.template !== 'auto' ? options.template : detected.templateUsed;
   let corners = options.manualCorners || detected.corners;
 
   // 2. Phối cảnh căn phẳng tờ giấy về CANONICAL_W x CANONICAL_H (1400 x 1980)
@@ -856,32 +997,34 @@ export async function scanOMRSheetImage(
 
   // 3. Quét QR ở khung QR trên phiếu phẳng -> toàn phần đầu phiếu -> ảnh gốc (và kiểm tra ảnh lộn ngược 180 độ)
   let qrRaw: string | null = null;
-  const qrBox = warpCtx.getImageData(
-    Math.round(CANONICAL_W * 0.52),
-    Math.round(CANONICAL_H * 0.08),
-    Math.round(CANONICAL_W * 0.22),
-    Math.round(CANONICAL_H * 0.18)
-  );
-  qrRaw = tryDecodeQR(qrBox.data, qrBox.width, qrBox.height)?.data || null;
+  if (templateUsed !== 'school_8sbd_2025') {
+    const qrBox = warpCtx.getImageData(
+      Math.round(CANONICAL_W * 0.52),
+      Math.round(CANONICAL_H * 0.08),
+      Math.round(CANONICAL_W * 0.22),
+      Math.round(CANONICAL_H * 0.18)
+    );
+    qrRaw = tryDecodeQR(qrBox.data, qrBox.width, qrBox.height)?.data || null;
 
-  if (!qrRaw) {
-    const headerCrop = warpCtx.getImageData(0, 0, CANONICAL_W, Math.round(CANONICAL_H * 0.34));
-    qrRaw = tryDecodeQR(headerCrop.data, headerCrop.width, headerCrop.height)?.data || null;
-  }
+    if (!qrRaw) {
+      const headerCrop = warpCtx.getImageData(0, 0, CANONICAL_W, Math.round(CANONICAL_H * 0.34));
+      qrRaw = tryDecodeQR(headerCrop.data, headerCrop.width, headerCrop.height)?.data || null;
+    }
 
-  if (!qrRaw) {
-    const origQr = tryDecodeQR(srcImgData.data, srcW, srcH);
-    if (origQr?.data) {
-      qrRaw = origQr.data;
-      // Nếu phát hiện mã QR nằm ở nửa dưới ảnh khi không chỉnh tay -> ảnh chụp bị xoay ngược 180 độ
-      if (!options.manualCorners && origQr.location.topLeftCorner.y > srcH * 0.55) {
-        corners = {
-          tl: corners.br,
-          tr: corners.bl,
-          bl: corners.tr,
-          br: corners.tl,
-        };
-        ({ warpCanvas, warpCtx } = warpImageByCorners(srcCanvas, srcImgData, templateUsed, corners));
+    if (!qrRaw) {
+      const origQr = tryDecodeQR(srcImgData.data, srcW, srcH);
+      if (origQr?.data) {
+        qrRaw = origQr.data;
+        // Nếu phát hiện mã QR nằm ở nửa dưới ảnh khi không chỉnh tay -> ảnh chụp bị xoay ngược 180 độ
+        if (!options.manualCorners && origQr.location.topLeftCorner.y > srcH * 0.55) {
+          corners = {
+            tl: corners.br,
+            tr: corners.bl,
+            bl: corners.tr,
+            br: corners.tl,
+          };
+          ({ warpCanvas, warpCtx } = warpImageByCorners(srcCanvas, srcImgData, templateUsed, corners));
+        }
       }
     }
   }
@@ -895,9 +1038,20 @@ export async function scanOMRSheetImage(
   }
 
   const finalWarpData = warpCtx.getImageData(0, 0, CANONICAL_W, CANONICAL_H).data;
+
+  // Khi ở chế độ tự động và bắt được 4 ô vuông đen mà không có QR EQ| -> tự phân biệt eduquiz_2025 vs school_8sbd_2025
+  if (
+    (!options.template || options.template === 'auto') &&
+    templateUsed === 'eduquiz_2025' &&
+    !qrStudentCode
+  ) {
+    templateUsed = classifySquareMarkerTemplate(finalWarpData, CANONICAL_W, CANONICAL_H);
+  }
+
+  const grid = TEMPLATE_GRIDS[templateUsed];
   const ox = options.offsetX || 0;
   const oy = options.offsetY || 0;
-  const bubbleRadius = Math.round(CANONICAL_W * 0.0072); // ~10px trên canvas 1400px
+  const bubbleRadius = Math.round(CANONICAL_W * grid.bubbleRadiusRatio);
 
   const sampleAt = (nx: number, ny: number) =>
     sampleBubbleCoreFill(finalWarpData, CANONICAL_W, CANONICAL_H, nx + ox, ny + oy, bubbleRadius);
@@ -907,19 +1061,19 @@ export async function scanOMRSheetImage(
     warnings.push('Không bắt được đủ 4 dấu định vị góc tự động; hãy kiểm tra lại 4 điểm góc nếu kết quả bị lệch.');
   }
 
-  // 4. Đọc Số báo danh (6 cột x 10 hàng)
+  // 4. Đọc Số báo danh (6 hoặc 8 cột x 10 hàng)
   let sbdDigits = '';
-  for (let c = 0; c < SBD_X.length; c++) {
-    const colScores = IDENTITY_Y.map(y => sampleAt(SBD_X[c], y));
+  for (let c = 0; c < grid.sbdX.length; c++) {
+    const colScores = grid.identityY.map(y => sampleAt(grid.sbdX[c], y));
     const { indices, ambiguous } = pickGroupChoice(colScores, 0.21);
     if (indices.length === 1 && !ambiguous) sbdDigits += String(indices[0]);
     else sbdDigits += '?';
   }
 
-  // 5. Đọc Mã đề thi (3 cột x 10 hàng)
+  // 5. Đọc Mã đề thi (3 hoặc 4 cột x 10 hàng)
   let examCodeDigits = '';
-  for (let c = 0; c < EXAM_CODE_X.length; c++) {
-    const colScores = IDENTITY_Y.map(y => sampleAt(EXAM_CODE_X[c], y));
+  for (let c = 0; c < grid.examCodeX.length; c++) {
+    const colScores = grid.identityY.map(y => sampleAt(grid.examCodeX[c], y));
     const { indices, ambiguous } = pickGroupChoice(colScores, 0.21);
     if (indices.length === 1 && !ambiguous) examCodeDigits += String(indices[0]);
     else examCodeDigits += '?';
@@ -933,8 +1087,8 @@ export async function scanOMRSheetImage(
   for (let qIdx = 0; qIdx < 40; qIdx++) {
     const blockIdx = Math.floor(qIdx / 10);
     const rowIdx = qIdx % 10;
-    const colsX = BLOCK_COLS_X[blockIdx];
-    const y = PART1_Y[rowIdx];
+    const colsX = grid.part1ColsX[blockIdx];
+    const y = grid.part1Y[rowIdx];
 
     const scores = colsX.map(x => sampleAt(x, y));
     const { indices, ambiguous } = pickGroupChoice(scores, 0.21);
@@ -963,14 +1117,14 @@ export async function scanOMRSheetImage(
   for (let qIdx = 0; qIdx < 8; qIdx++) {
     const blockIdx = Math.floor(qIdx / 2);
     const subColBase = (qIdx % 2) * 2; // Cặp cột (0,1) hoặc (2,3)
-    const xTrue = BLOCK_COLS_X[blockIdx][subColBase];
-    const xFalse = BLOCK_COLS_X[blockIdx][subColBase + 1];
+    const xTrue = grid.part2ColsX[blockIdx][subColBase];
+    const xFalse = grid.part2ColsX[blockIdx][subColBase + 1];
 
     const qAns: ('True' | 'False' | 'MULTI' | null)[] = [];
     const qBubbles: OMRBubbleSample[][] = [];
 
     for (let sIdx = 0; sIdx < 4; sIdx++) {
-      const y = PART2_Y[sIdx];
+      const y = grid.part2Y[sIdx];
       const sTrue = sampleAt(xTrue, y);
       const sFalse = sampleAt(xFalse, y);
       const { indices, ambiguous } = pickGroupChoice([sTrue, sFalse], 0.21);
@@ -995,7 +1149,7 @@ export async function scanOMRSheetImage(
   const part3Bubbles: OMRBubbleSample[][][] = [];
 
   for (let qIdx = 0; qIdx < 6; qIdx++) {
-    const colsX = PART3_COLS_X[qIdx];
+    const colsX = grid.part3ColsX[qIdx];
     let strVal = '';
     let hasAmbig = false;
     const qColsBubbles: OMRBubbleSample[][] = [];
@@ -1003,19 +1157,19 @@ export async function scanOMRSheetImage(
     for (let cIdx = 0; cIdx < 4; cIdx++) {
       const x = colsX[cIdx];
       const validRows: number[] = [];
-      for (let rIdx = 0; rIdx < PART3_Y.length; rIdx++) {
+      for (let rIdx = 0; rIdx < grid.part3Y.length; rIdx++) {
         // Hàng '-' (0) chỉ tồn tại ở cột 0; hàng ',' (1) chỉ tồn tại ở cột 1 & 2
         if (rIdx === 0 && cIdx !== 0) continue;
         if (rIdx === 1 && (cIdx === 0 || cIdx === 3)) continue;
         validRows.push(rIdx);
       }
 
-      const rowScores = validRows.map(rIdx => sampleAt(x, PART3_Y[rIdx]));
+      const rowScores = validRows.map(rIdx => sampleAt(x, grid.part3Y[rIdx]));
       const { indices, ambiguous } = pickGroupChoice(rowScores, 0.21);
 
       const colBubbles: OMRBubbleSample[] = validRows.map((rIdx, i) => ({
         x: x + ox,
-        y: PART3_Y[rIdx] + oy,
+        y: grid.part3Y[rIdx] + oy,
         fillScore: rowScores[i],
         selected: indices.includes(i),
       }));
@@ -1258,7 +1412,12 @@ export function gradeOMRAgainstQuiz(
   const cleanCode = (scan.examCode || '').replace(/\?/g, '').trim();
   const variant =
     cleanCode && quiz.paperVariants
-      ? quiz.paperVariants.find(v => v.code === cleanCode || v.code === cleanCode.padStart(3, '0'))
+      ? quiz.paperVariants.find(
+          v =>
+            v.code === cleanCode ||
+            v.code === cleanCode.padStart(3, '0') ||
+            v.code === cleanCode.replace(/^0+/, '').padStart(3, '0')
+        )
       : undefined;
 
   // Sắp xếp danh sách câu theo đúng thứ tự Phần I (MCQ) -> Phần II (Đúng/Sai) -> Phần III (Trả lời ngắn)
