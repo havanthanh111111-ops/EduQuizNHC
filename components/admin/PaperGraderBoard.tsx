@@ -10,6 +10,7 @@ import {
   PaperGradeSummary,
   TEMPLATE_ANCHORS,
   buildPaperResultRecord,
+  detectSheetCornersFromCanvas,
   gradeOMRAgainstQuiz,
   matchStudentFromOMR,
   scanOMRSheetImage,
@@ -111,6 +112,11 @@ export default function PaperGraderBoard({
   // Camera capture modal state
   const [isCameraOpen, setIsCameraOpen] = useState<boolean>(false);
   const [cameraError, setCameraError] = useState<string>('');
+  const [livePreview, setLivePreview] = useState<{
+    autoDetected: boolean;
+    corners: OMRCorners;
+    templateUsed: OMRTemplateType;
+  } | null>(null);
   const videoRef = useRef<HTMLVideoElement | null>(null);
   const streamRef = useRef<MediaStream | null>(null);
 
@@ -178,10 +184,12 @@ export default function PaperGraderBoard({
   useEffect(() => {
     if (!isCameraOpen) {
       stopCamera();
+      setLivePreview(null);
       return;
     }
     let cancelled = false;
     setCameraError('');
+    setLivePreview(null);
     if (!navigator.mediaDevices?.getUserMedia) {
       setCameraError('Trình duyệt hiện tại không hỗ trợ truy cập Camera trực tiếp.');
       return;
@@ -219,6 +227,40 @@ export default function PaperGraderBoard({
       stopCamera();
     };
   }, [isCameraOpen, stopCamera]);
+
+  // Live 4-corner detection preview while camera stream is active
+  useEffect(() => {
+    if (!isCameraOpen || cameraError || scanProgress) return;
+    const previewCanvas = document.createElement('canvas');
+    const previewCtx = previewCanvas.getContext('2d', { willReadFrequently: true });
+    if (!previewCtx) return;
+
+    const timer = window.setInterval(() => {
+      const video = videoRef.current;
+      if (!video || video.readyState < 2 || video.videoWidth === 0 || video.videoHeight === 0) {
+        return;
+      }
+      const maxEdge = 480;
+      const scale = Math.min(1, maxEdge / Math.max(video.videoWidth, video.videoHeight));
+      const pw = Math.max(1, Math.round(video.videoWidth * scale));
+      const ph = Math.max(1, Math.round(video.videoHeight * scale));
+      if (previewCanvas.width !== pw || previewCanvas.height !== ph) {
+        previewCanvas.width = pw;
+        previewCanvas.height = ph;
+      }
+      previewCtx.drawImage(video, 0, 0, pw, ph);
+      const det = detectSheetCornersFromCanvas(previewCanvas, templateMode);
+      setLivePreview({
+        autoDetected: det.autoDetected,
+        corners: det.corners,
+        templateUsed: det.templateUsed,
+      });
+    }, 400);
+
+    return () => {
+      window.clearInterval(timer);
+    };
+  }, [isCameraOpen, cameraError, scanProgress, templateMode]);
 
   const activeClassObj = useMemo(
     () => classes.find(c => c.id === selectedClassId),
@@ -353,7 +395,15 @@ export default function PaperGraderBoard({
       );
       setItems(prev => [item, ...prev]);
       setSelectedItemId(item.id);
-      setInspectorMode('warped');
+      setInspectorMode(item.raw.cornersAutoDetected ? 'warped' : 'corners');
+      if (!item.raw.cornersAutoDetected) {
+        setBannerMessage({
+          type: 'error',
+          text: 'Chưa tự động bắt đủ 4 góc đen của phiếu. Hãy kéo lại 4 góc thủ công ở khung kiểm tra hoặc chụp lại bằng "Chụp bằng ĐT" cho rõ nét hơn.',
+        });
+      } else {
+        setBannerMessage(null);
+      }
       setIsCameraOpen(false);
     } catch (err: any) {
       setCameraError(err?.message || 'Không quét được ảnh vừa chụp.');
@@ -1798,20 +1848,64 @@ export default function PaperGraderBoard({
               {cameraError ? (
                 <div className="py-12 text-center text-xs text-red-300">{cameraError}</div>
               ) : (
-                <div className="relative w-full max-h-[65vh] flex items-center justify-center overflow-hidden rounded-xl">
-                  <video
-                    ref={videoRef}
-                    playsInline
-                    autoPlay
-                    muted
-                    className="max-h-[62vh] w-auto rounded-xl"
-                  />
-                  <div className="absolute inset-0 pointer-events-none flex items-center justify-center p-4">
-                    <div className="h-full max-h-[58vh] aspect-[1400/1980] border-2 border-dashed border-emerald-400/80 rounded-lg flex items-end justify-center pb-2 bg-black/5">
-                      <span className="text-[11px] bg-black/70 text-white px-2.5 py-1 rounded text-center">
-                        Đưa đủ cả 4 ô vuông đen 4 góc (Phần I, II, III) vào khung A4
-                      </span>
-                    </div>
+                <div className="w-full flex flex-col items-center gap-2">
+                  <div
+                    className={`px-3 py-1.5 rounded-lg text-[11px] font-semibold flex items-center gap-1.5 transition-colors ${
+                      livePreview?.autoDetected
+                        ? 'bg-emerald-600/90 text-white'
+                        : 'bg-slate-800 text-slate-200 border border-slate-700'
+                    }`}
+                  >
+                    {livePreview?.autoDetected ? (
+                      <>
+                        <CheckCircle2 size={14} />
+                        <span>Đã bắt đủ 4 góc phiếu — Bấm &quot;Chụp &amp; Chấm ngay&quot;</span>
+                      </>
+                    ) : (
+                      <>
+                        <Crosshair size={14} className="text-amber-400" />
+                        <span>Đưa đủ 4 ô vuông đen 4 góc (Phần I, II, III) vào khung</span>
+                      </>
+                    )}
+                  </div>
+                  <div className="relative inline-block max-w-full max-h-[62vh] overflow-hidden rounded-xl bg-black">
+                    <video
+                      ref={videoRef}
+                      playsInline
+                      autoPlay
+                      muted
+                      className="block max-h-[62vh] max-w-full w-auto h-auto rounded-xl"
+                    />
+                    {livePreview?.autoDetected ? (
+                      <>
+                        <svg
+                          className="absolute inset-0 w-full h-full pointer-events-none"
+                          viewBox="0 0 1 1"
+                          preserveAspectRatio="none"
+                        >
+                          <polygon
+                            points={`${livePreview.corners.tl.x},${livePreview.corners.tl.y} ${livePreview.corners.tr.x},${livePreview.corners.tr.y} ${livePreview.corners.br.x},${livePreview.corners.br.y} ${livePreview.corners.bl.x},${livePreview.corners.bl.y}`}
+                            fill="rgba(16, 185, 129, 0.14)"
+                            stroke="#10b981"
+                            strokeWidth="3"
+                            vectorEffect="non-scaling-stroke"
+                          />
+                        </svg>
+                        {([livePreview.corners.tl, livePreview.corners.tr, livePreview.corners.br, livePreview.corners.bl]).map(
+                          (pt, idx) => (
+                            <span
+                              key={idx}
+                              className="absolute w-3.5 h-3.5 -ml-[7px] -mt-[7px] rounded-full bg-emerald-500 border-2 border-white shadow pointer-events-none"
+                              style={{ left: `${pt.x * 100}%`, top: `${pt.y * 100}%` }}
+                            />
+                          )
+                        )}
+                      </>
+                    ) : (
+                      <div className="absolute inset-0 pointer-events-none flex items-center justify-center p-4">
+                        <div className="h-full max-h-[54vh] max-w-[92%] aspect-[1400/1980] border-2 border-dashed border-white/55 rounded-lg bg-black/5" />
+                      </div>
+                    )}
                   </div>
                 </div>
               )}
@@ -1835,10 +1929,14 @@ export default function PaperGraderBoard({
                 <button
                   onClick={handleCaptureCameraFrame}
                   disabled={Boolean(cameraError) || Boolean(scanProgress)}
-                  className="px-5 py-2 bg-blue-600 hover:bg-blue-700 text-white rounded-xl text-xs font-bold flex items-center gap-2 cursor-pointer disabled:opacity-50"
+                  className={`px-5 py-2 text-white rounded-xl text-xs font-bold flex items-center gap-2 cursor-pointer disabled:opacity-50 transition-colors ${
+                    livePreview?.autoDetected
+                      ? 'bg-emerald-600 hover:bg-emerald-700'
+                      : 'bg-blue-600 hover:bg-blue-700'
+                  }`}
                 >
-                  <Check size={14} />
-                  Chụp & Chấm ngay
+                  {scanProgress ? <Loader2 size={14} className="animate-spin" /> : <Check size={14} />}
+                  {scanProgress ? 'Đang chấm...' : 'Chụp & Chấm ngay'}
                 </button>
               </div>
             </div>
