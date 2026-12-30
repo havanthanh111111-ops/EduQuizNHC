@@ -537,7 +537,7 @@ export const detectSheetCorners = (
             const avgWpx = ((topW + botW) * 0.5) * w;
             const avgHpx = ((leftH + rightH) * 0.5) * h;
             const pixelAspect = avgHpx / Math.max(1, avgWpx);
-            if (pixelAspect < 0.88 || pixelAspect > 2.15) continue;
+            if (pixelAspect < 1.05 || pixelAspect > 2.15) continue;
 
             const cnts = [tl.count, tr.count, bl.count, br.count];
             const minCnt = Math.min(...cnts);
@@ -842,10 +842,31 @@ const classifySquareMarkerTemplate = (
   data: Uint8ClampedArray,
   w: number,
   h: number
-): 'eduquiz_2025' | 'school_8sbd_2025' => {
+): { template: 'eduquiz_2025' | 'school_8sbd_2025'; bestScore: number; eduScore: number; s8Score: number } => {
   const eduScore = scoreTemplateRingFit(data, w, h, TEMPLATE_GRIDS.eduquiz_2025, 10.5);
   const s8Score = scoreTemplateRingFit(data, w, h, TEMPLATE_GRIDS.school_8sbd_2025, 12.0);
-  return s8Score > eduScore + 4 ? 'school_8sbd_2025' : 'eduquiz_2025';
+  if (s8Score > eduScore + 4) {
+    return { template: 'school_8sbd_2025', bestScore: s8Score, eduScore, s8Score };
+  }
+  return { template: 'eduquiz_2025', bestScore: eduScore, eduScore, s8Score };
+};
+
+export const detectSheetCornersFromCanvas = (
+  canvas: HTMLCanvasElement,
+  template: OMRTemplateType | 'auto' = 'auto'
+): { corners: OMRCorners; templateUsed: OMRTemplateType; autoDetected: boolean } => {
+  const ctx = canvas.getContext('2d', { willReadFrequently: true });
+  if (!ctx || canvas.width === 0 || canvas.height === 0) {
+    const t: OMRTemplateType = template === 'auto' ? 'eduquiz_2025' : template;
+    const a = TEMPLATE_ANCHORS[t];
+    return {
+      templateUsed: t,
+      autoDetected: false,
+      corners: { tl: a[0], tr: a[1], bl: a[2], br: a[3] },
+    };
+  }
+  const imgData = ctx.getImageData(0, 0, canvas.width, canvas.height);
+  return detectSheetCorners(imgData, template);
 };
 
 // ============================================================================
@@ -953,38 +974,40 @@ export async function scanOMRSheetImage(
   const tryDecodeQR = (d: Uint8ClampedArray, w: number, h: number) =>
     jsQR(d, w, h, { inversionAttempts: 'attemptBoth' });
 
-  // 1. Xác định 4 góc & mẫu phiếu (tự thử xoay 90° / 270° nếu phiếu nằm ngang trong khung hình)
+  // Helper xoay ngược tọa độ góc nếu kiểm tra ảnh xoay 90° CW/CCW
+  const detectRotated = (cw: boolean) => {
+    const rCanvas = document.createElement('canvas');
+    rCanvas.width = srcH;
+    rCanvas.height = srcW;
+    const rCtx = rCanvas.getContext('2d', { willReadFrequently: true })!;
+    if (cw) {
+      rCtx.translate(srcH, 0);
+      rCtx.rotate(Math.PI / 2);
+    } else {
+      rCtx.translate(0, srcW);
+      rCtx.rotate(-Math.PI / 2);
+    }
+    rCtx.drawImage(srcCanvas, 0, 0);
+    const rImg = rCtx.getImageData(0, 0, srcH, srcW);
+    const rDet = detectSheetCorners(rImg, options.template || 'auto');
+    if (!rDet.autoDetected) return null;
+    const unmap = (p: Point2D): Point2D => (cw ? { x: p.y, y: 1 - p.x } : { x: 1 - p.y, y: p.x });
+    return {
+      templateUsed: rDet.templateUsed,
+      autoDetected: true,
+      corners: {
+        tl: unmap(rDet.corners.tl),
+        tr: unmap(rDet.corners.tr),
+        bl: unmap(rDet.corners.bl),
+        br: unmap(rDet.corners.br),
+      },
+    };
+  };
+
+  // 1. Xác định 4 góc & mẫu phiếu (tự thử xoay 90° / 270° nếu chưa bắt được)
   let detected = detectSheetCorners(srcImgData, options.template || 'auto');
   if (!options.manualCorners && !detected.autoDetected) {
-    const tryRotated = (cw: boolean) => {
-      const rCanvas = document.createElement('canvas');
-      rCanvas.width = srcH;
-      rCanvas.height = srcW;
-      const rCtx = rCanvas.getContext('2d', { willReadFrequently: true })!;
-      if (cw) {
-        rCtx.translate(srcH, 0);
-        rCtx.rotate(Math.PI / 2);
-      } else {
-        rCtx.translate(0, srcW);
-        rCtx.rotate(-Math.PI / 2);
-      }
-      rCtx.drawImage(srcCanvas, 0, 0);
-      const rImg = rCtx.getImageData(0, 0, srcH, srcW);
-      const rDet = detectSheetCorners(rImg, options.template || 'auto');
-      if (!rDet.autoDetected) return null;
-      const unmap = (p: Point2D): Point2D => (cw ? { x: p.y, y: 1 - p.x } : { x: 1 - p.y, y: p.x });
-      return {
-        templateUsed: rDet.templateUsed,
-        autoDetected: true,
-        corners: {
-          tl: unmap(rDet.corners.tl),
-          tr: unmap(rDet.corners.tr),
-          bl: unmap(rDet.corners.bl),
-          br: unmap(rDet.corners.br),
-        },
-      };
-    };
-    const rotFit = tryRotated(true) || tryRotated(false);
+    const rotFit = detectRotated(true) || detectRotated(false);
     if (rotFit) detected = rotFit;
   }
 
@@ -994,6 +1017,84 @@ export async function scanOMRSheetImage(
 
   // 2. Phối cảnh căn phẳng tờ giấy về CANONICAL_W x CANONICAL_H (1400 x 1980)
   let { warpCanvas, warpCtx } = warpImageByCorners(srcCanvas, srcImgData, templateUsed, corners);
+
+  // 2b. Tự kiểm tra xoay 180° (và 90°/270° dự phòng) dựa trên độ khớp viền tròn — hoạt động ngay cả khi phiếu KHÔNG có QR
+  const flip180 = (c: OMRCorners): OMRCorners => ({
+    tl: c.br,
+    tr: c.bl,
+    bl: c.tr,
+    br: c.tl,
+  });
+
+  const scoreExistingWarp = (
+    w: { warpCanvas: HTMLCanvasElement; warpCtx: CanvasRenderingContext2D },
+    baseTpl: OMRTemplateType
+  ): { score: number; resolvedTpl: OMRTemplateType; wc: HTMLCanvasElement; wctx: CanvasRenderingContext2D } => {
+    const wd = w.warpCtx.getImageData(0, 0, CANONICAL_W, CANONICAL_H).data;
+    if (options.template && options.template !== 'auto') {
+      const rPx = options.template === 'school_8sbd_2025' ? 12.0 : 10.5;
+      return {
+        score: scoreTemplateRingFit(wd, CANONICAL_W, CANONICAL_H, TEMPLATE_GRIDS[options.template], rPx),
+        resolvedTpl: options.template,
+        wc: w.warpCanvas,
+        wctx: w.warpCtx,
+      };
+    }
+    if (baseTpl === 'school_2025') {
+      return {
+        score: scoreTemplateRingFit(wd, CANONICAL_W, CANONICAL_H, TEMPLATE_GRIDS.school_2025, 10.5),
+        resolvedTpl: 'school_2025',
+        wc: w.warpCanvas,
+        wctx: w.warpCtx,
+      };
+    }
+    const cls = classifySquareMarkerTemplate(wd, CANONICAL_W, CANONICAL_H);
+    return {
+      score: cls.bestScore,
+      resolvedTpl: cls.template,
+      wc: w.warpCanvas,
+      wctx: w.warpCtx,
+    };
+  };
+
+  const evalWarpRing = (c: OMRCorners, baseTpl: OMRTemplateType) =>
+    scoreExistingWarp(warpImageByCorners(srcCanvas, srcImgData, baseTpl, c), baseTpl);
+
+  if (!options.manualCorners) {
+    let bestEval = scoreExistingWarp({ warpCanvas, warpCtx }, templateUsed);
+    // Nếu điểm khớp viền chưa rõ (có thể bị lộn ngược 180°), thử lật 180°
+    if (bestEval.score < 22) {
+      const revC = flip180(corners);
+      const revEval = evalWarpRing(revC, templateUsed);
+      if (revEval.score > bestEval.score + 5) {
+        corners = revC;
+        bestEval = revEval;
+      }
+    }
+    // Nếu vẫn yếu (có thể camera chụp ngang 90°/270°), thử cả 90° CW/CCW và 180° của chúng
+    if (bestEval.score < 16) {
+      for (const cw of [true, false]) {
+        const rDet = detectRotated(cw);
+        if (!rDet) continue;
+        const rEval = evalWarpRing(rDet.corners, rDet.templateUsed);
+        if (rEval.score > bestEval.score + 5) {
+          corners = rDet.corners;
+          detected = rDet;
+          bestEval = rEval;
+        }
+        const rRevC = flip180(rDet.corners);
+        const rRevEval = evalWarpRing(rRevC, rDet.templateUsed);
+        if (rRevEval.score > bestEval.score + 5) {
+          corners = rRevC;
+          detected = { ...rDet, corners: rRevC };
+          bestEval = rRevEval;
+        }
+      }
+    }
+    warpCanvas = bestEval.wc;
+    warpCtx = bestEval.wctx;
+    templateUsed = bestEval.resolvedTpl;
+  }
 
   // 3. Quét QR ở khung QR trên phiếu phẳng -> toàn phần đầu phiếu -> ảnh gốc (và kiểm tra ảnh lộn ngược 180 độ)
   let qrRaw: string | null = null;
@@ -1015,14 +1116,9 @@ export async function scanOMRSheetImage(
       const origQr = tryDecodeQR(srcImgData.data, srcW, srcH);
       if (origQr?.data) {
         qrRaw = origQr.data;
-        // Nếu phát hiện mã QR nằm ở nửa dưới ảnh khi không chỉnh tay -> ảnh chụp bị xoay ngược 180 độ
-        if (!options.manualCorners && origQr.location.topLeftCorner.y > srcH * 0.55) {
-          corners = {
-            tl: corners.br,
-            tr: corners.bl,
-            bl: corners.tr,
-            br: corners.tl,
-          };
+        // Nếu phát hiện mã QR nằm ở nửa dưới ảnh khi không chỉnh tay và chưa bị lật 180° -> ảnh chụp bị xoay ngược 180 độ
+        if (!options.manualCorners && corners.tl.y < corners.bl.y && origQr.location.topLeftCorner.y > srcH * 0.55) {
+          corners = flip180(corners);
           ({ warpCanvas, warpCtx } = warpImageByCorners(srcCanvas, srcImgData, templateUsed, corners));
         }
       }
@@ -1039,13 +1135,11 @@ export async function scanOMRSheetImage(
 
   const finalWarpData = warpCtx.getImageData(0, 0, CANONICAL_W, CANONICAL_H).data;
 
-  // Khi ở chế độ tự động và bắt được 4 ô vuông đen mà không có QR EQ| -> tự phân biệt eduquiz_2025 vs school_8sbd_2025
-  if (
-    (!options.template || options.template === 'auto') &&
-    templateUsed === 'eduquiz_2025' &&
-    !qrStudentCode
-  ) {
-    templateUsed = classifySquareMarkerTemplate(finalWarpData, CANONICAL_W, CANONICAL_H);
+  // Khi ở chế độ tự động và bắt được 4 ô vuông đen mà có QR EQ| -> chắc chắn là eduquiz_2025
+  if ((!options.template || options.template === 'auto') && templateUsed !== 'school_2025') {
+    templateUsed = qrStudentCode
+      ? 'eduquiz_2025'
+      : classifySquareMarkerTemplate(finalWarpData, CANONICAL_W, CANONICAL_H).template;
   }
 
   const grid = TEMPLATE_GRIDS[templateUsed];
