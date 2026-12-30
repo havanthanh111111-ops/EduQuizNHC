@@ -676,13 +676,13 @@ export default function PaperGraderBoard({
   return (
     <div className="space-y-5">
       {/* Header Bar */}
-      <div className="bg-white border border-slate-200 rounded-2xl p-5 flex flex-col lg:flex-row lg:items-center justify-between gap-4">
+      <div className="bg-white border border-slate-200 rounded-2xl p-5 flex flex-col gap-4">
         <div className="min-w-0">
           <div className="flex items-center gap-2.5">
             <div className="p-2 rounded-xl bg-slate-900 text-white shrink-0">
               <ScanLine size={18} />
             </div>
-            <h1 className="text-lg font-bold text-slate-900 truncate">
+            <h1 className="text-lg font-bold text-slate-900">
               Chấm Bài Giấy OMR Chuẩn 2025
             </h1>
           </div>
@@ -691,7 +691,7 @@ export default function PaperGraderBoard({
           </p>
         </div>
 
-        <div className="flex flex-wrap items-center gap-2 shrink-0">
+        <div className="flex flex-wrap items-center gap-2 pt-3 border-t border-slate-100">
           <button
             onClick={() => setIsPrintModalOpen(true)}
             disabled={!fullQuiz}
