@@ -869,6 +869,345 @@ export const detectSheetCornersFromCanvas = (
   return detectSheetCorners(imgData, template);
 };
 
+export interface OMRLiveBubbleOverlay {
+  x: number; // Normalized 0..1 on live video frame
+  y: number;
+  r: number; // Normalized relative to frame width
+  kind: 'id' | 'p1' | 'p2' | 'p3';
+  ambiguous?: boolean;
+}
+
+export interface OMRLivePreviewResult {
+  corners: OMRCorners;
+  templateUsed: OMRTemplateType;
+  autoDetected: boolean;
+  ringScore: number;
+  sharpness: number; // Average edge gradient score (higher = sharper, less hand shake)
+  sbdPreview: string;
+  examCodePreview: string;
+  filledCount: number;
+  filledBubbles: OMRLiveBubbleOverlay[];
+  signature: string;
+}
+
+// Fast live OMR preview: projects canonical bubble positions directly onto the camera frame
+// via homography H without allocating a full 1400x1980 warped canvas (<15ms on mobile).
+export const detectLiveOMRPreviewFromCanvas = (
+  canvas: HTMLCanvasElement,
+  template: OMRTemplateType | 'auto' = 'auto'
+): OMRLivePreviewResult => {
+  const empty = (t: OMRTemplateType, c: OMRCorners, autoDetected: boolean): OMRLivePreviewResult => ({
+    corners: c,
+    templateUsed: t,
+    autoDetected,
+    ringScore: 0,
+    sharpness: 0,
+    sbdPreview: '',
+    examCodePreview: '',
+    filledCount: 0,
+    filledBubbles: [],
+    signature: '',
+  });
+
+  const ctx = canvas.getContext('2d', { willReadFrequently: true });
+  const w = canvas.width;
+  const h = canvas.height;
+  if (!ctx || w === 0 || h === 0) {
+    const t: OMRTemplateType = template === 'auto' ? 'eduquiz_2025' : template;
+    const a = TEMPLATE_ANCHORS[t];
+    return empty(t, { tl: a[0], tr: a[1], bl: a[2], br: a[3] }, false);
+  }
+
+  const imgData = ctx.getImageData(0, 0, w, h);
+  const data = imgData.data;
+  const det = detectSheetCorners(imgData, template);
+  if (!det.autoDetected) {
+    return empty(det.templateUsed, det.corners, false);
+  }
+
+  const makeProj = (tpl: OMRTemplateType, corners: OMRCorners) => {
+    const dst = TEMPLATE_ANCHORS[tpl];
+    const src: [Point2D, Point2D, Point2D, Point2D] = [
+      { x: corners.tl.x * w, y: corners.tl.y * h },
+      { x: corners.tr.x * w, y: corners.tr.y * h },
+      { x: corners.bl.x * w, y: corners.bl.y * h },
+      { x: corners.br.x * w, y: corners.br.y * h },
+    ];
+    const H = computePerspectiveMatrix(dst, src);
+    if (!H) return null;
+    const [h0, h1, h2, h3, h4, h5, h6, h7, h8] = H;
+    return (nx: number, ny: number): { x: number; y: number } => {
+      const denom = h6 * nx + h7 * ny + h8;
+      return {
+        x: (h0 * nx + h1 * ny + h2) / denom,
+        y: (h3 * nx + h4 * ny + h5) / denom,
+      };
+    };
+  };
+
+  const lumAt = (px: number, py: number): number => {
+    const ix = Math.min(w - 1, Math.max(0, Math.round(px)));
+    const iy = Math.min(h - 1, Math.max(0, Math.round(py)));
+    const i = (iy * w + ix) * 4;
+    return 0.299 * data[i] + 0.587 * data[i + 1] + 0.114 * data[i + 2];
+  };
+
+  const evalRingProjected = (
+    proj: (nx: number, ny: number) => { x: number; y: number },
+    grid: OMRGridDefinition
+  ): number => {
+    const sampleDrop = (nx: number, ny: number): number => {
+      const p = proj(nx, ny);
+      const pr = proj(nx + grid.bubbleRadiusRatio, ny);
+      const rPx = Math.max(2.2, Math.hypot(pr.x - p.x, pr.y - p.y));
+      let ringSum = 0;
+      let bgSum = 0;
+      for (let a = 0; a < 8; a++) {
+        const ang = (a * Math.PI) / 4;
+        const ca = Math.cos(ang);
+        const sa = Math.sin(ang);
+        ringSum += lumAt(p.x + ca * rPx, p.y + sa * rPx);
+        bgSum += lumAt(p.x + ca * (rPx * 1.5), p.y + sa * (rPx * 1.5));
+      }
+      return (bgSum - ringSum) / 8;
+    };
+
+    let sum = 0;
+    let cnt = 0;
+    for (const x of [grid.sbdX[0], grid.sbdX[grid.sbdX.length - 1], grid.examCodeX[grid.examCodeX.length - 1]]) {
+      for (const y of [grid.identityY[1], grid.identityY[6]]) {
+        sum += sampleDrop(x, y);
+        cnt++;
+      }
+    }
+    for (let b = 0; b < 4; b++) {
+      for (const x of [grid.part1ColsX[b][0], grid.part1ColsX[b][3]]) {
+        for (const y of [grid.part1Y[0], grid.part1Y[5], grid.part1Y[9]]) {
+          sum += sampleDrop(x, y);
+          cnt++;
+        }
+      }
+    }
+    for (const qIdx of [0, 2, 5]) {
+      for (const x of [grid.part3ColsX[qIdx][0], grid.part3ColsX[qIdx][3]]) {
+        for (const y of [grid.part3Y[3], grid.part3Y[9]]) {
+          sum += sampleDrop(x, y);
+          cnt++;
+        }
+      }
+    }
+    return cnt > 0 ? sum / cnt : 0;
+  };
+
+  const flip180 = (c: OMRCorners): OMRCorners => ({
+    tl: c.br,
+    tr: c.bl,
+    bl: c.tr,
+    br: c.tl,
+  });
+
+  let bestCorners = det.corners;
+  let bestTemplate: OMRTemplateType = template !== 'auto' ? template : det.templateUsed;
+  let bestProj = makeProj(bestTemplate, bestCorners);
+  if (!bestProj) return empty(bestTemplate, bestCorners, true);
+
+  let bestRingScore = evalRingProjected(bestProj, TEMPLATE_GRIDS[bestTemplate]);
+
+  // If auto mode on square-marker sheets, compare eduquiz_2025 vs school_8sbd_2025
+  if (template === 'auto' && det.templateUsed !== 'school_2025') {
+    const altTpl: OMRTemplateType = bestTemplate === 'eduquiz_2025' ? 'school_8sbd_2025' : 'eduquiz_2025';
+    const altProj = makeProj(altTpl, bestCorners);
+    if (altProj) {
+      const altScore = evalRingProjected(altProj, TEMPLATE_GRIDS[altTpl]);
+      if (altScore > bestRingScore + 3) {
+        bestTemplate = altTpl;
+        bestProj = altProj;
+        bestRingScore = altScore;
+      }
+    }
+  }
+
+  // If ring fit is weak, test 180-degree rotated orientation (handles upside-down external sheets too)
+  if (bestRingScore < 14) {
+    const revC = flip180(det.corners);
+    const revCandidates: OMRTemplateType[] =
+      template !== 'auto'
+        ? [template]
+        : det.templateUsed === 'school_2025'
+          ? ['school_2025']
+          : ['eduquiz_2025', 'school_8sbd_2025'];
+    for (const tpl of revCandidates) {
+      const revProj = makeProj(tpl, revC);
+      if (!revProj) continue;
+      const revScore = evalRingProjected(revProj, TEMPLATE_GRIDS[tpl]);
+      if (revScore > bestRingScore + 4) {
+        bestCorners = revC;
+        bestTemplate = tpl;
+        bestProj = revProj;
+        bestRingScore = revScore;
+      }
+    }
+  }
+
+  // Fast interior sharpness estimate (mean absolute adjacent luminance delta across canonical grid)
+  let gradSum = 0;
+  let gradCnt = 0;
+  for (let gy = 0.14; gy <= 0.88; gy += 0.06) {
+    for (let gx = 0.10; gx <= 0.90; gx += 0.04) {
+      const p = bestProj(gx, gy);
+      const px = Math.min(w - 2, Math.max(1, Math.round(p.x)));
+      const py = Math.min(h - 2, Math.max(1, Math.round(p.y)));
+      const c = lumAt(px, py);
+      gradSum += Math.abs(c - lumAt(px + 1, py)) + Math.abs(c - lumAt(px, py + 1));
+      gradCnt += 2;
+    }
+  }
+  const sharpness = gradCnt > 0 ? gradSum / gradCnt : 0;
+
+  // Sample fill darkness directly around projected bubble center (using same red-ink filter as full scan)
+  const grid = TEMPLATE_GRIDS[bestTemplate];
+  const sampleProjectedBubble = (nx: number, ny: number): { score: number; px: number; py: number; rPx: number } => {
+    const p = bestProj!(nx, ny);
+    const pr = bestProj!(nx + grid.bubbleRadiusRatio, ny);
+    const rPx = Math.max(2.0, Math.hypot(pr.x - p.x, pr.y - p.y));
+    const coreR = rPx * 0.62;
+    const r2 = coreR * coreR;
+
+    const minX = Math.max(0, Math.floor(p.x - coreR));
+    const maxX = Math.min(w - 1, Math.ceil(p.x + coreR));
+    const minY = Math.max(0, Math.floor(p.y - coreR));
+    const maxY = Math.min(h - 1, Math.ceil(p.y + coreR));
+
+    let bgRedSum = 0;
+    let bgCount = 0;
+    const ringR = rPx * 1.38;
+    for (let a = 0; a < 8; a++) {
+      const ang = (a * Math.PI) / 4;
+      const sx = Math.min(w - 1, Math.max(0, Math.round(p.x + Math.cos(ang) * ringR)));
+      const sy = Math.min(h - 1, Math.max(0, Math.round(p.y + Math.sin(ang) * ringR)));
+      bgRedSum += data[(sy * w + sx) * 4];
+      bgCount++;
+    }
+    const localPaperRed = bgCount > 0 ? bgRedSum / bgCount : 240;
+    const normScale = Math.max(36, Math.min(78, localPaperRed * 0.38));
+
+    let darkSum = 0;
+    let cnt = 0;
+    for (let y = minY; y <= maxY; y++) {
+      const dy = y - p.y;
+      for (let x = minX; x <= maxX; x++) {
+        const dx = x - p.x;
+        if (dx * dx + dy * dy > r2) continue;
+        const idx = (y * w + x) * 4;
+        const r = data[idx];
+        const g = data[idx + 1];
+        const b = data[idx + 2];
+        const isPrintedRed = r - b > 24 && r > Math.max(110, localPaperRed * 0.72);
+        const eff = isPrintedRed ? localPaperRed : 0.55 * r + 0.3 * g + 0.15 * b;
+        const drop = Math.max(0, localPaperRed - eff);
+        darkSum += Math.min(1, drop / normScale);
+        cnt++;
+      }
+    }
+    return { score: cnt > 0 ? darkSum / cnt : 0, px: p.x, py: p.y, rPx };
+  };
+
+  const filledBubbles: OMRLiveBubbleOverlay[] = [];
+  const pushChoice = (
+    samples: Array<{ score: number; px: number; py: number; rPx: number }>,
+    kind: OMRLiveBubbleOverlay['kind']
+  ): { indices: number[]; ambiguous: boolean } => {
+    const res = pickGroupChoice(
+      samples.map(s => s.score),
+      0.22
+    );
+    res.indices.forEach(i => {
+      const s = samples[i];
+      filledBubbles.push({
+        x: s.px / w,
+        y: s.py / h,
+        r: s.rPx / w,
+        kind,
+        ambiguous: res.ambiguous,
+      });
+    });
+    return res;
+  };
+
+  let sbdPreview = '';
+  for (let c = 0; c < grid.sbdX.length; c++) {
+    const samples = grid.identityY.map(y => sampleProjectedBubble(grid.sbdX[c], y));
+    const { indices, ambiguous } = pushChoice(samples, 'id');
+    sbdPreview += indices.length === 1 && !ambiguous ? String(indices[0]) : '?';
+  }
+
+  let examCodePreview = '';
+  for (let c = 0; c < grid.examCodeX.length; c++) {
+    const samples = grid.identityY.map(y => sampleProjectedBubble(grid.examCodeX[c], y));
+    const { indices, ambiguous } = pushChoice(samples, 'id');
+    examCodePreview += indices.length === 1 && !ambiguous ? String(indices[0]) : '?';
+  }
+
+  let answeredCount = 0;
+  const sigParts: string[] = [bestTemplate, sbdPreview, examCodePreview];
+
+  // Part 1 (40 questions x 4)
+  for (let qIdx = 0; qIdx < 40; qIdx++) {
+    const bIdx = Math.floor(qIdx / 10);
+    const rIdx = qIdx % 10;
+    const samples = grid.part1ColsX[bIdx].map(x => sampleProjectedBubble(x, grid.part1Y[rIdx]));
+    const { indices } = pushChoice(samples, 'p1');
+    if (indices.length >= 1) answeredCount++;
+    sigParts.push(indices.length === 1 ? String(indices[0]) : '-');
+  }
+
+  // Part 2 (8 questions x 4 sub-items x 2)
+  for (let qIdx = 0; qIdx < 8; qIdx++) {
+    const bIdx = Math.floor(qIdx / 2);
+    const baseCol = (qIdx % 2) * 2;
+    for (let sIdx = 0; sIdx < 4; sIdx++) {
+      const y = grid.part2Y[sIdx];
+      const samples = [
+        sampleProjectedBubble(grid.part2ColsX[bIdx][baseCol], y),
+        sampleProjectedBubble(grid.part2ColsX[bIdx][baseCol + 1], y),
+      ];
+      const { indices } = pushChoice(samples, 'p2');
+      if (indices.length >= 1) answeredCount++;
+    }
+  }
+
+  // Part 3 (6 questions x 4 columns)
+  for (let qIdx = 0; qIdx < 6; qIdx++) {
+    const colsX = grid.part3ColsX[qIdx];
+    let hasAny = false;
+    for (let cIdx = 0; cIdx < 4; cIdx++) {
+      const validRows: number[] = [];
+      for (let rIdx = 0; rIdx < grid.part3Y.length; rIdx++) {
+        if (rIdx === 0 && cIdx !== 0) continue;
+        if (rIdx === 1 && (cIdx === 0 || cIdx === 3)) continue;
+        validRows.push(rIdx);
+      }
+      const samples = validRows.map(rIdx => sampleProjectedBubble(colsX[cIdx], grid.part3Y[rIdx]));
+      const { indices } = pushChoice(samples, 'p3');
+      if (indices.length >= 1) hasAny = true;
+    }
+    if (hasAny) answeredCount++;
+  }
+
+  return {
+    corners: bestCorners,
+    templateUsed: bestTemplate,
+    autoDetected: true,
+    ringScore: bestRingScore,
+    sharpness,
+    sbdPreview,
+    examCodePreview,
+    filledCount: answeredCount,
+    filledBubbles,
+    signature: sigParts.join(','),
+  };
+};
+
 // ============================================================================
 // 3. QUÉT PHIẾU HOÀN CHỈNH TỪ ẢNH GỐC HOẶC 4 GÓC ĐÃ CHỈNH TAY
 // ============================================================================
