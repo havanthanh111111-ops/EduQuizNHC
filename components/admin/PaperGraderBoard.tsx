@@ -10,7 +10,8 @@ import {
   PaperGradeSummary,
   TEMPLATE_ANCHORS,
   buildPaperResultRecord,
-  detectSheetCornersFromCanvas,
+  detectLiveOMRPreviewFromCanvas,
+  OMRLivePreviewResult,
   gradeOMRAgainstQuiz,
   matchStudentFromOMR,
   scanOMRSheetImage,
@@ -34,6 +35,8 @@ import {
   SlidersHorizontal,
   Trash2,
   UserCheck,
+  Volume2,
+  VolumeX,
   X,
 } from 'lucide-react';
 
@@ -77,6 +80,40 @@ const fileToDataUrl = (file: File): Promise<string> =>
     reader.readAsDataURL(file);
   });
 
+const playOmrLockChime = () => {
+  try {
+    const AudioCtx = window.AudioContext || (window as any).webkitAudioContext;
+    if (!AudioCtx) return;
+    const ctx = new AudioCtx();
+    const osc = ctx.createOscillator();
+    const gain = ctx.createGain();
+    osc.type = 'sine';
+    osc.frequency.setValueAtTime(784, ctx.currentTime);
+    osc.frequency.setValueAtTime(1046, ctx.currentTime + 0.06);
+    gain.gain.value = 0.045;
+    osc.connect(gain);
+    gain.connect(ctx.destination);
+    osc.start();
+    osc.stop(ctx.currentTime + 0.14);
+  } catch {
+    // ignore audio block
+  }
+};
+
+const cornerMaxDrift = (a: OMRCorners, b: OMRCorners): number =>
+  Math.max(
+    Math.hypot(a.tl.x - b.tl.x, a.tl.y - b.tl.y),
+    Math.hypot(a.tr.x - b.tr.x, a.tr.y - b.tr.y),
+    Math.hypot(a.bl.x - b.bl.x, a.bl.y - b.bl.y),
+    Math.hypot(a.br.x - b.br.x, a.br.y - b.br.y)
+  );
+
+const TEMPLATE_SHORT_LABEL: Record<OMRTemplateType, string> = {
+  eduquiz_2025: 'Mẫu App (EduQuiz)',
+  school_8sbd_2025: 'Mẫu trường 8 SBD',
+  school_2025: 'Mẫu Bộ GD&ĐT',
+};
+
 export default function PaperGraderBoard({
   quizzes,
   classes,
@@ -112,13 +149,21 @@ export default function PaperGraderBoard({
   // Camera capture modal state
   const [isCameraOpen, setIsCameraOpen] = useState<boolean>(false);
   const [cameraError, setCameraError] = useState<string>('');
-  const [livePreview, setLivePreview] = useState<{
-    autoDetected: boolean;
-    corners: OMRCorners;
-    templateUsed: OMRTemplateType;
-  } | null>(null);
+  const [autoLockEnabled, setAutoLockEnabled] = useState<boolean>(true);
+  const [cameraSoundEnabled, setCameraSoundEnabled] = useState<boolean>(true);
+  const [steadyStreak, setSteadyStreak] = useState<number>(0);
+  const [videoDims, setVideoDims] = useState<{ w: number; h: number }>({ w: 720, h: 960 });
+  const [liveCapturedItem, setLiveCapturedItem] = useState<ScannedSheetItem | null>(null);
+  const [livePreview, setLivePreview] = useState<OMRLivePreviewResult | null>(null);
   const videoRef = useRef<HTMLVideoElement | null>(null);
   const streamRef = useRef<MediaStream | null>(null);
+  const prevLiveCornersRef = useRef<OMRCorners | null>(null);
+  const steadyStreakRef = useRef<number>(0);
+  const isCapturingRef = useRef<boolean>(false);
+  const captureCooldownUntilRef = useRef<number>(0);
+  const captureFnRef = useRef<(opts?: { keepOpen?: boolean; fallbackCorners?: OMRCorners }) => Promise<void>>(
+    async () => {}
+  );
 
   const fileInputRef = useRef<HTMLInputElement | null>(null);
   const captureInputRef = useRef<HTMLInputElement | null>(null);
@@ -185,11 +230,20 @@ export default function PaperGraderBoard({
     if (!isCameraOpen) {
       stopCamera();
       setLivePreview(null);
+      setLiveCapturedItem(null);
+      setSteadyStreak(0);
+      steadyStreakRef.current = 0;
+      prevLiveCornersRef.current = null;
       return;
     }
     let cancelled = false;
     setCameraError('');
     setLivePreview(null);
+    setLiveCapturedItem(null);
+    setSteadyStreak(0);
+    steadyStreakRef.current = 0;
+    prevLiveCornersRef.current = null;
+    captureCooldownUntilRef.current = Date.now() + 500;
     if (!navigator.mediaDevices?.getUserMedia) {
       setCameraError('Trình duyệt hiện tại không hỗ trợ truy cập Camera trực tiếp.');
       return;
@@ -228,39 +282,75 @@ export default function PaperGraderBoard({
     };
   }, [isCameraOpen, stopCamera]);
 
-  // Live 4-corner detection preview while camera stream is active
+  // Live 4-corner + filled-bubble overlay & steady auto-lock (chống rung tay khi chụp)
   useEffect(() => {
-    if (!isCameraOpen || cameraError || scanProgress) return;
+    if (!isCameraOpen || cameraError || scanProgress || liveCapturedItem) return;
     const previewCanvas = document.createElement('canvas');
     const previewCtx = previewCanvas.getContext('2d', { willReadFrequently: true });
     if (!previewCtx) return;
 
     const timer = window.setInterval(() => {
+      if (isCapturingRef.current) return;
       const video = videoRef.current;
       if (!video || video.readyState < 2 || video.videoWidth === 0 || video.videoHeight === 0) {
         return;
       }
-      const maxEdge = 480;
-      const scale = Math.min(1, maxEdge / Math.max(video.videoWidth, video.videoHeight));
-      const pw = Math.max(1, Math.round(video.videoWidth * scale));
-      const ph = Math.max(1, Math.round(video.videoHeight * scale));
+      const vw = video.videoWidth;
+      const vh = video.videoHeight;
+      setVideoDims(prev => (prev.w === vw && prev.h === vh ? prev : { w: vw, h: vh }));
+
+      const maxEdge = 680;
+      const scale = Math.min(1, maxEdge / Math.max(vw, vh));
+      const pw = Math.max(1, Math.round(vw * scale));
+      const ph = Math.max(1, Math.round(vh * scale));
       if (previewCanvas.width !== pw || previewCanvas.height !== ph) {
         previewCanvas.width = pw;
         previewCanvas.height = ph;
       }
       previewCtx.drawImage(video, 0, 0, pw, ph);
-      const det = detectSheetCornersFromCanvas(previewCanvas, templateMode);
-      setLivePreview({
-        autoDetected: det.autoDetected,
-        corners: det.corners,
-        templateUsed: det.templateUsed,
-      });
-    }, 400);
+      const det = detectLiveOMRPreviewFromCanvas(previewCanvas, templateMode);
+      setLivePreview(det);
+
+      if (!det.autoDetected) {
+        steadyStreakRef.current = 0;
+        prevLiveCornersRef.current = null;
+        setSteadyStreak(0);
+        return;
+      }
+
+      const prevC = prevLiveCornersRef.current;
+      prevLiveCornersRef.current = det.corners;
+      const drift = prevC ? cornerMaxDrift(prevC, det.corners) : 1;
+      const isSharpEnough = det.sharpness >= 5.5;
+      const isRealSheet = det.ringScore >= 6;
+      const isSteady = drift <= 0.025;
+
+      if (isRealSheet && isSharpEnough && isSteady) {
+        steadyStreakRef.current = Math.min(3, steadyStreakRef.current + 1);
+      } else if (isRealSheet && drift <= 0.045) {
+        steadyStreakRef.current = Math.max(1, steadyStreakRef.current);
+      } else {
+        steadyStreakRef.current = 0;
+      }
+      setSteadyStreak(steadyStreakRef.current);
+
+      if (
+        autoLockEnabled &&
+        steadyStreakRef.current >= 3 &&
+        Date.now() >= captureCooldownUntilRef.current &&
+        !isCapturingRef.current
+      ) {
+        if (cameraSoundEnabled) playOmrLockChime();
+        steadyStreakRef.current = 0;
+        setSteadyStreak(0);
+        void captureFnRef.current({ keepOpen: true, fallbackCorners: det.corners });
+      }
+    }, 260);
 
     return () => {
       window.clearInterval(timer);
     };
-  }, [isCameraOpen, cameraError, scanProgress, templateMode]);
+  }, [isCameraOpen, cameraError, scanProgress, templateMode, autoLockEnabled, cameraSoundEnabled, liveCapturedItem]);
 
   const activeClassObj = useMemo(
     () => classes.find(c => c.id === selectedClassId),
@@ -376,40 +466,68 @@ export default function PaperGraderBoard({
     }
   };
 
-  const handleCaptureCameraFrame = async () => {
-    const video = videoRef.current;
-    if (!video || video.videoWidth === 0) return;
-    const canvas = document.createElement('canvas');
-    canvas.width = video.videoWidth;
-    canvas.height = video.videoHeight;
-    const ctx = canvas.getContext('2d');
-    if (!ctx) return;
-    ctx.drawImage(video, 0, 0, canvas.width, canvas.height);
-    const dataUrl = canvas.toDataURL('image/jpeg', 0.92);
-
-    setScanProgress({ current: 1, total: 1 });
-    try {
-      const item = await createScannedItemFromImage(
-        `Camera_${new Date().toLocaleTimeString('vi-VN').replace(/:/g, '-')}.jpg`,
-        dataUrl
-      );
-      setItems(prev => [item, ...prev]);
-      setSelectedItemId(item.id);
-      setInspectorMode(item.raw.cornersAutoDetected ? 'warped' : 'corners');
-      if (!item.raw.cornersAutoDetected) {
-        setBannerMessage({
-          type: 'error',
-          text: 'Chưa tự động bắt đủ 4 góc đen của phiếu. Hãy kéo lại 4 góc thủ công ở khung kiểm tra hoặc chụp lại bằng "Chụp bằng ĐT" cho rõ nét hơn.',
-        });
-      } else {
-        setBannerMessage(null);
+  const handleCaptureCameraFrame = useCallback(
+    async (opts?: { keepOpen?: boolean; fallbackCorners?: OMRCorners }) => {
+      const video = videoRef.current;
+      if (!video || video.videoWidth === 0 || isCapturingRef.current) return;
+      isCapturingRef.current = true;
+      const canvas = document.createElement('canvas');
+      canvas.width = video.videoWidth;
+      canvas.height = video.videoHeight;
+      const ctx = canvas.getContext('2d');
+      if (!ctx) {
+        isCapturingRef.current = false;
+        return;
       }
-      setIsCameraOpen(false);
-    } catch (err: any) {
-      setCameraError(err?.message || 'Không quét được ảnh vừa chụp.');
-    } finally {
-      setScanProgress(null);
-    }
+      ctx.drawImage(video, 0, 0, canvas.width, canvas.height);
+      const dataUrl = canvas.toDataURL('image/jpeg', 0.94);
+
+      setScanProgress({ current: 1, total: 1 });
+      try {
+        let item = await createScannedItemFromImage(
+          `Camera_${new Date().toLocaleTimeString('vi-VN').replace(/:/g, '-')}.jpg`,
+          dataUrl
+        );
+        // Nếu ảnh full-res trượt góc mà frame live vừa chốt được 4 góc chuẩn thì dùng lại 4 góc đó
+        if (!item.raw.cornersAutoDetected && opts?.fallbackCorners) {
+          item = await createScannedItemFromImage(item.fileName, dataUrl, opts.fallbackCorners);
+        }
+
+        setItems(prev => [item, ...prev]);
+        setSelectedItemId(item.id);
+        setInspectorMode(item.raw.cornersAutoDetected || item.manualCorners ? 'warped' : 'corners');
+        if (!item.raw.cornersAutoDetected && !item.manualCorners) {
+          setBannerMessage({
+            type: 'error',
+            text: 'Chưa tự động bắt đủ 4 góc đen của phiếu. Hãy kéo lại 4 góc thủ công ở khung kiểm tra hoặc chụp lại cho rõ nét hơn.',
+          });
+        } else {
+          setBannerMessage(null);
+        }
+
+        if (opts?.keepOpen) {
+          setLiveCapturedItem(item);
+        } else {
+          setIsCameraOpen(false);
+        }
+      } catch (err: any) {
+        setCameraError(err?.message || 'Không quét được ảnh vừa chụp.');
+      } finally {
+        setScanProgress(null);
+        isCapturingRef.current = false;
+      }
+    },
+    [createScannedItemFromImage]
+  );
+  captureFnRef.current = handleCaptureCameraFrame;
+
+  const handleResumeNextSheet = () => {
+    setLiveCapturedItem(null);
+    setLivePreview(null);
+    setSteadyStreak(0);
+    steadyStreakRef.current = 0;
+    prevLiveCornersRef.current = null;
+    captureCooldownUntilRef.current = Date.now() + 1400;
   };
 
   // Re-run OMR on selected sheet using calibrated corners & X/Y offsets
@@ -1835,78 +1953,216 @@ export default function PaperGraderBoard({
               </button>
             </div>
 
-            <div className="p-4 bg-slate-950 flex flex-col items-center gap-2">
-              <div className="w-full px-3 py-2 rounded-lg bg-blue-950/70 border border-blue-800/70 text-[11px] text-blue-100 flex items-center justify-between gap-2">
-                <span>Trên iPhone/ĐT nên dùng <b>Camera gốc ĐT</b> để ảnh 12MP lấy nét rõ cả 3 phần.</span>
+            <div className="p-3 sm:p-4 bg-slate-950 flex flex-col items-center gap-2">
+              {/* Quick controls bar: auto-lock + sound + native camera fallback */}
+              <div className="w-full flex flex-wrap items-center justify-between gap-2 px-3 py-2 rounded-xl bg-slate-900 border border-slate-800 text-[11px] text-slate-200">
+                <div className="flex items-center gap-2 flex-wrap">
+                  <button
+                    onClick={() => setAutoLockEnabled(v => !v)}
+                    className={`px-2.5 py-1 rounded-lg font-bold border transition cursor-pointer flex items-center gap-1.5 ${
+                      autoLockEnabled
+                        ? 'bg-emerald-600/90 border-emerald-500 text-white'
+                        : 'bg-slate-800 border-slate-700 text-slate-300'
+                    }`}
+                    title="Tự động chốt & chấm ngay khi khung hình nét và đứng yên (chống rung tay)"
+                  >
+                    <Crosshair size={12} />
+                    <span>{autoLockEnabled ? 'Tự chốt khi rõ: BẬT' : 'Tự chốt khi rõ: TẮT'}</span>
+                  </button>
+                  <button
+                    onClick={() => setCameraSoundEnabled(v => !v)}
+                    className="p-1.5 rounded-lg bg-slate-800 border border-slate-700 hover:bg-slate-700 cursor-pointer"
+                    title={cameraSoundEnabled ? 'Tắt tiếng báo khi chốt phiếu' : 'Bật tiếng báo khi chốt phiếu'}
+                  >
+                    {cameraSoundEnabled ? (
+                      <Volume2 size={13} className="text-emerald-400" />
+                    ) : (
+                      <VolumeX size={13} className="text-slate-400" />
+                    )}
+                  </button>
+                </div>
                 <button
                   onClick={() => captureInputRef.current?.click()}
-                  className="px-2.5 py-1 bg-blue-600 hover:bg-blue-500 text-white rounded-md font-semibold whitespace-nowrap cursor-pointer"
+                  className="px-2.5 py-1 bg-blue-600 hover:bg-blue-500 text-white rounded-lg font-semibold whitespace-nowrap cursor-pointer"
                 >
-                  Dùng Camera gốc ĐT
+                  Camera gốc ĐT (12MP)
                 </button>
               </div>
+
               {cameraError ? (
                 <div className="py-12 text-center text-xs text-red-300">{cameraError}</div>
               ) : (
                 <div className="w-full flex flex-col items-center gap-2">
-                  <div
-                    className={`px-3 py-1.5 rounded-lg text-[11px] font-semibold flex items-center gap-1.5 transition-colors ${
-                      livePreview?.autoDetected
-                        ? 'bg-emerald-600/90 text-white'
-                        : 'bg-slate-800 text-slate-200 border border-slate-700'
-                    }`}
-                  >
-                    {livePreview?.autoDetected ? (
-                      <>
-                        <CheckCircle2 size={14} />
-                        <span>Đã bắt đủ 4 góc phiếu — Bấm &quot;Chụp &amp; Chấm ngay&quot;</span>
-                      </>
-                    ) : (
-                      <>
-                        <Crosshair size={14} className="text-amber-400" />
-                        <span>Đưa đủ 4 ô vuông đen 4 góc (Phần I, II, III) vào khung</span>
-                      </>
-                    )}
-                  </div>
-                  <div className="relative inline-block max-w-full max-h-[62vh] overflow-hidden rounded-xl bg-black">
+                  {/* Live status pill */}
+                  {!liveCapturedItem && (
+                    <div
+                      className={`px-3 py-1.5 rounded-lg text-[11px] font-bold flex items-center gap-2 flex-wrap justify-center transition-colors ${
+                        livePreview?.autoDetected && steadyStreak >= 2
+                          ? 'bg-emerald-600 text-white shadow-lg shadow-emerald-600/30'
+                          : livePreview?.autoDetected
+                            ? 'bg-amber-500/90 text-slate-950'
+                            : 'bg-slate-800 text-slate-200 border border-slate-700'
+                      }`}
+                    >
+                      {livePreview?.autoDetected ? (
+                        <>
+                          <CheckCircle2 size={14} />
+                          <span>
+                            {TEMPLATE_SHORT_LABEL[livePreview.templateUsed]}
+                            {livePreview.sbdPreview && !/^\?+$/.test(livePreview.sbdPreview)
+                              ? ` • SBD ${livePreview.sbdPreview}`
+                              : ''}
+                            {livePreview.examCodePreview && !/^\?+$/.test(livePreview.examCodePreview)
+                              ? ` • Mã ${livePreview.examCodePreview}`
+                              : ''}
+                            {` • ${livePreview.filledCount} ô`}
+                            {autoLockEnabled && steadyStreak > 0 ? ` • Giữ yên ${steadyStreak}/3` : ''}
+                          </span>
+                        </>
+                      ) : (
+                        <>
+                          <Crosshair size={14} className="text-amber-400" />
+                          <span>Đưa đủ 4 ô vuông đen 4 góc vào khung — máy sẽ tự khoanh các ô tô</span>
+                        </>
+                      )}
+                    </div>
+                  )}
+
+                  {/* Camera Arena with live corner quad + crisp circular bubble overlays */}
+                  <div className="relative inline-block max-w-full max-h-[60vh] overflow-hidden rounded-xl bg-black border border-slate-800">
                     <video
                       ref={videoRef}
                       playsInline
                       autoPlay
                       muted
-                      className="block max-h-[62vh] max-w-full w-auto h-auto rounded-xl"
+                      className="block max-h-[60vh] max-w-full w-auto h-auto rounded-xl"
                     />
-                    {livePreview?.autoDetected ? (
+
+                    {/* Real-time 4-corner polygon + detected bubble circles */}
+                    {!liveCapturedItem && livePreview?.autoDetected && (
                       <>
                         <svg
                           className="absolute inset-0 w-full h-full pointer-events-none"
-                          viewBox="0 0 1 1"
+                          viewBox={`0 0 ${videoDims.w} ${videoDims.h}`}
                           preserveAspectRatio="none"
                         >
                           <polygon
-                            points={`${livePreview.corners.tl.x},${livePreview.corners.tl.y} ${livePreview.corners.tr.x},${livePreview.corners.tr.y} ${livePreview.corners.br.x},${livePreview.corners.br.y} ${livePreview.corners.bl.x},${livePreview.corners.bl.y}`}
-                            fill="rgba(16, 185, 129, 0.14)"
-                            stroke="#10b981"
+                            points={`${livePreview.corners.tl.x * videoDims.w},${livePreview.corners.tl.y * videoDims.h} ${livePreview.corners.tr.x * videoDims.w},${livePreview.corners.tr.y * videoDims.h} ${livePreview.corners.br.x * videoDims.w},${livePreview.corners.br.y * videoDims.h} ${livePreview.corners.bl.x * videoDims.w},${livePreview.corners.bl.y * videoDims.h}`}
+                            fill={steadyStreak >= 2 ? 'rgba(16, 185, 129, 0.09)' : 'rgba(245, 158, 11, 0.06)'}
+                            stroke={steadyStreak >= 2 ? '#10b981' : '#f59e0b'}
                             strokeWidth="3"
                             vectorEffect="non-scaling-stroke"
                           />
+                          {livePreview.filledBubbles.map((b, idx) => {
+                            const stroke = b.ambiguous
+                              ? '#f59e0b'
+                              : b.kind === 'id'
+                                ? '#38bdf8'
+                                : '#10b981';
+                            const fill = b.ambiguous
+                              ? 'rgba(245, 158, 11, 0.32)'
+                              : b.kind === 'id'
+                                ? 'rgba(56, 189, 248, 0.28)'
+                                : 'rgba(16, 185, 129, 0.30)';
+                            const rad = Math.max(4, b.r * videoDims.w * 1.15);
+                            return (
+                              <circle
+                                key={idx}
+                                cx={b.x * videoDims.w}
+                                cy={b.y * videoDims.h}
+                                r={rad}
+                                fill={fill}
+                                stroke={stroke}
+                                strokeWidth="2"
+                                vectorEffect="non-scaling-stroke"
+                              />
+                            );
+                          })}
                         </svg>
                         {([livePreview.corners.tl, livePreview.corners.tr, livePreview.corners.br, livePreview.corners.bl]).map(
                           (pt, idx) => (
                             <span
                               key={idx}
-                              className="absolute w-3.5 h-3.5 -ml-[7px] -mt-[7px] rounded-full bg-emerald-500 border-2 border-white shadow pointer-events-none"
+                              className={`absolute w-3.5 h-3.5 -ml-[7px] -mt-[7px] rounded-full border-2 border-white shadow pointer-events-none ${
+                                steadyStreak >= 2 ? 'bg-emerald-500' : 'bg-amber-400'
+                              }`}
                               style={{ left: `${pt.x * 100}%`, top: `${pt.y * 100}%` }}
                             />
                           )
                         )}
                       </>
-                    ) : (
+                    )}
+
+                    {!liveCapturedItem && !livePreview?.autoDetected && (
                       <div className="absolute inset-0 pointer-events-none flex items-center justify-center p-4">
-                        <div className="h-full max-h-[54vh] max-w-[92%] aspect-[1400/1980] border-2 border-dashed border-white/55 rounded-lg bg-black/5" />
+                        <div className="h-full max-h-[52vh] max-w-[92%] aspect-[1400/1980] border-2 border-dashed border-white/55 rounded-lg bg-black/5" />
                       </div>
                     )}
+
+                    {/* Auto-lock captured result card (like Plickers — instant student & score preview!) */}
+                    {liveCapturedItem && (() => {
+                      const matchedStudent = students.find(s => s.id === liveCapturedItem.matchedStudentId);
+                      return (
+                        <div className="absolute inset-0 bg-slate-950/88 backdrop-blur-xs flex flex-col items-center justify-center p-4 text-center text-white">
+                          <div className="w-12 h-12 rounded-full bg-emerald-500/20 border-2 border-emerald-400 flex items-center justify-center mb-2">
+                            <CheckCircle2 size={26} className="text-emerald-400" />
+                          </div>
+                          <div className="text-[11px] uppercase font-bold tracking-wider text-emerald-300">
+                            Đã chốt khóa &amp; chấm xong
+                          </div>
+                          <div className="mt-1 text-lg font-black text-white">
+                            {matchedStudent ? matchedStudent.fullName : `SBD: ${liveCapturedItem.raw.sbdDigits || '???'}`}
+                          </div>
+                          <div className="mt-1 flex flex-wrap items-center justify-center gap-2 text-xs text-slate-300">
+                            <span className="px-2 py-0.5 rounded-md bg-slate-800 border border-slate-700 font-semibold">
+                              Mã đề: {liveCapturedItem.resolvedExamCode}
+                            </span>
+                            <span className="px-2 py-0.5 rounded-md bg-slate-800 border border-slate-700 font-semibold">
+                              {TEMPLATE_SHORT_LABEL[liveCapturedItem.raw.templateUsed]}
+                            </span>
+                          </div>
+                          {liveCapturedItem.graded && (
+                            <div className="mt-3 px-4 py-1.5 rounded-xl bg-emerald-600/25 border border-emerald-400/70 text-2xl font-black text-emerald-300">
+                              {liveCapturedItem.graded.score.toFixed(2)} / {liveCapturedItem.graded.maxScore} điểm
+                            </div>
+                          )}
+                          <div className="mt-4 flex flex-wrap items-center justify-center gap-2">
+                            <button
+                              onClick={handleResumeNextSheet}
+                              className="px-4 py-2 bg-emerald-600 hover:bg-emerald-500 text-white rounded-xl text-xs font-bold flex items-center gap-1.5 cursor-pointer"
+                            >
+                              <ScanLine size={14} />
+                              <span>Quét tờ tiếp theo</span>
+                            </button>
+                            <button
+                              onClick={() => setIsCameraOpen(false)}
+                              className="px-4 py-2 bg-slate-800 hover:bg-slate-700 border border-slate-600 text-slate-100 rounded-xl text-xs font-semibold cursor-pointer"
+                            >
+                              Xem chi tiết phiếu
+                            </button>
+                          </div>
+                        </div>
+                      );
+                    })()}
                   </div>
+
+                  {/* Color legend */}
+                  {!liveCapturedItem && livePreview?.autoDetected && (
+                    <div className="flex flex-wrap items-center justify-center gap-3 text-[10px] text-slate-400">
+                      <span className="inline-flex items-center gap-1">
+                        <span className="w-2.5 h-2.5 rounded-full bg-emerald-500 inline-block" />
+                        Ô đáp án đã tô
+                      </span>
+                      <span className="inline-flex items-center gap-1">
+                        <span className="w-2.5 h-2.5 rounded-full bg-sky-400 inline-block" />
+                        SBD / Mã đề
+                      </span>
+                      <span className="inline-flex items-center gap-1">
+                        <span className="w-2.5 h-2.5 rounded-full bg-amber-400 inline-block" />
+                        Tô trùng / Đang lấy nét
+                      </span>
+                    </div>
+                  )}
                 </div>
               )}
             </div>
@@ -1924,20 +2180,22 @@ export default function PaperGraderBoard({
                   onClick={() => setIsCameraOpen(false)}
                   className="px-4 py-2 border border-slate-200 rounded-xl text-xs font-semibold text-slate-700 hover:bg-slate-50 cursor-pointer"
                 >
-                  Hủy
+                  Đóng
                 </button>
-                <button
-                  onClick={handleCaptureCameraFrame}
-                  disabled={Boolean(cameraError) || Boolean(scanProgress)}
-                  className={`px-5 py-2 text-white rounded-xl text-xs font-bold flex items-center gap-2 cursor-pointer disabled:opacity-50 transition-colors ${
-                    livePreview?.autoDetected
-                      ? 'bg-emerald-600 hover:bg-emerald-700'
-                      : 'bg-blue-600 hover:bg-blue-700'
-                  }`}
-                >
-                  {scanProgress ? <Loader2 size={14} className="animate-spin" /> : <Check size={14} />}
-                  {scanProgress ? 'Đang chấm...' : 'Chụp & Chấm ngay'}
-                </button>
+                {!liveCapturedItem && (
+                  <button
+                    onClick={() => void handleCaptureCameraFrame({ keepOpen: true, fallbackCorners: livePreview?.corners })}
+                    disabled={Boolean(cameraError) || Boolean(scanProgress)}
+                    className={`px-5 py-2 text-white rounded-xl text-xs font-bold flex items-center gap-2 cursor-pointer disabled:opacity-50 transition-colors ${
+                      livePreview?.autoDetected
+                        ? 'bg-emerald-600 hover:bg-emerald-700'
+                        : 'bg-blue-600 hover:bg-blue-700'
+                    }`}
+                  >
+                    {scanProgress ? <Loader2 size={14} className="animate-spin" /> : <Check size={14} />}
+                    {scanProgress ? 'Đang chấm...' : 'Chụp & Chấm ngay'}
+                  </button>
+                )}
               </div>
             </div>
           </div>
