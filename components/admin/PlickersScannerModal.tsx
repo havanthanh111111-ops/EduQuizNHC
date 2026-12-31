@@ -12,10 +12,13 @@ import {
   BarChart2,
   Camera,
   CheckCircle2,
+  ChevronLeft,
+  ChevronRight,
   Eye,
   EyeOff,
   Loader2,
   Printer,
+  Radio,
   RotateCcw,
   ScanLine,
   Volume2,
@@ -23,13 +26,19 @@ import {
   X,
 } from 'lucide-react';
 
+export const PLICKERS_LAST_CLASS_KEY = 'eduquiz_plickers_last_class_id';
+
 interface PlickersScannerModalProps {
   question: Question | null;
   questionIndex: number;
+  totalQuestions?: number;
   classes: ClassRoom[];
   students: User[];
   initialClassId?: string;
+  isSyncedWithSession?: boolean;
   existingAnswers: LiveReviewStudentAnswer[];
+  onClassChange?: (classId: string) => void;
+  onNavigateQuestion?: (newIdx: number) => void;
   onRecordAnswer: (cardNumber: number, answer: PlickersAnswer, student?: User) => void;
   onResetAnswers: () => void;
   onOpenPrintModal: (classId?: string) => void;
@@ -73,25 +82,60 @@ const playSubtleChime = () => {
 export default function PlickersScannerModal({
   question,
   questionIndex,
+  totalQuestions = 0,
   classes,
   students,
   initialClassId,
+  isSyncedWithSession = false,
   existingAnswers,
+  onClassChange,
+  onNavigateQuestion,
   onRecordAnswer,
   onResetAnswers,
   onOpenPrintModal,
   onOpenStatsModal,
   onClose,
 }: PlickersScannerModalProps) {
-  const [selectedClassId, setSelectedClassId] = useState<string>(
-    initialClassId || classes[0]?.id || ''
-  );
-  const [userChoseBlankCards, setUserChoseBlankCards] = useState<boolean>(false);
-  useEffect(() => {
-    if (!userChoseBlankCards && !selectedClassId && classes.length > 0) {
-      setSelectedClassId(initialClassId || classes[0].id);
+  const resolvePreferredClassId = (): string => {
+    if (initialClassId === '__blank__') return '';
+    if (initialClassId) return initialClassId;
+    try {
+      const saved = localStorage.getItem(PLICKERS_LAST_CLASS_KEY);
+      if (saved === '__blank__') return '';
+      if (saved) return saved;
+    } catch {}
+    return classes[0]?.id || '';
+  };
+
+  const [selectedClassId, setSelectedClassId] = useState<string>(resolvePreferredClassId);
+  const [userChoseBlankCards, setUserChoseBlankCards] = useState<boolean>(() => {
+    if (initialClassId === '__blank__') return true;
+    try {
+      return !initialClassId && localStorage.getItem(PLICKERS_LAST_CLASS_KEY) === '__blank__';
+    } catch {
+      return false;
     }
+  });
+  useEffect(() => {
+    if (userChoseBlankCards || classes.length === 0) return;
+    if (!selectedClassId || !classes.some(c => c.id === selectedClassId)) {
+      const preferred = resolvePreferredClassId();
+      const valid = preferred && classes.some(c => c.id === preferred) ? preferred : classes[0].id;
+      setSelectedClassId(valid);
+    }
+    // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [classes, initialClassId, selectedClassId, userChoseBlankCards]);
+
+  const handleSelectClass = (nextId: string) => {
+    const isBlank = nextId === '';
+    setUserChoseBlankCards(isBlank);
+    setSelectedClassId(nextId);
+    const stored = isBlank ? '__blank__' : nextId;
+    try {
+      localStorage.setItem(PLICKERS_LAST_CLASS_KEY, stored);
+    } catch {}
+    onClassChange?.(stored);
+  };
   const [cameraError, setCameraError] = useState<string>('');
   const [liveDetections, setLiveDetections] = useState<PlickersDetection[]>([]);
   const [revealCorrect, setRevealCorrect] = useState<boolean>(false);
@@ -120,6 +164,13 @@ export default function PlickersScannerModal({
     classSlots.forEach(s => m.set(s.cardNumber, s.student));
     return m;
   }, [classSlots]);
+
+  // Reset transient live buffers immediately when switching questions (local or remote sync from Laptop)
+  useEffect(() => {
+    pendingRef.current.clear();
+    setLiveDetections([]);
+    setScannedMap({});
+  }, [questionIndex]);
 
   // Seed scannedMap from existingAnswers matching the current class or plickers_card_# IDs
   useEffect(() => {
@@ -388,14 +439,45 @@ export default function PlickersScannerModal({
               <ScanLine size={18} className="text-emerald-300" />
             </div>
             <div>
-              <h3 className="text-sm font-bold flex items-center gap-2">
+              <h3 className="text-sm font-bold flex items-center gap-1.5 flex-wrap">
                 <span>Quét thẻ Plickers</span>
-                <span className="text-[11px] font-bold bg-amber-400 text-slate-950 px-2 py-0.5 rounded-md">
-                  Câu {questionIndex + 1}
-                </span>
+                <div className="inline-flex items-center gap-0.5 bg-amber-400 text-slate-950 rounded-md overflow-hidden">
+                  {onNavigateQuestion && totalQuestions > 1 && (
+                    <button
+                      onClick={() => onNavigateQuestion(Math.max(0, questionIndex - 1))}
+                      disabled={questionIndex <= 0}
+                      className="px-1 py-0.5 hover:bg-amber-300 disabled:opacity-40 cursor-pointer"
+                      title="Câu trước"
+                    >
+                      <ChevronLeft size={13} />
+                    </button>
+                  )}
+                  <span className="text-[11px] font-black px-1.5 py-0.5">
+                    Câu {questionIndex + 1}
+                    {totalQuestions > 0 ? `/${totalQuestions}` : ''}
+                  </span>
+                  {onNavigateQuestion && totalQuestions > 1 && (
+                    <button
+                      onClick={() => onNavigateQuestion(Math.min(totalQuestions - 1, questionIndex + 1))}
+                      disabled={questionIndex >= totalQuestions - 1}
+                      className="px-1 py-0.5 hover:bg-amber-300 disabled:opacity-40 cursor-pointer"
+                      title="Câu tiếp theo"
+                    >
+                      <ChevronRight size={13} />
+                    </button>
+                  )}
+                </div>
+                {isSyncedWithSession && (
+                  <span className="inline-flex items-center gap-1 text-[10px] font-bold bg-emerald-950 border border-emerald-500/70 text-emerald-300 px-2 py-0.5 rounded-md">
+                    <Radio size={10} className="animate-pulse" />
+                    <span>Đồng bộ Laptop</span>
+                  </span>
+                )}
               </h3>
               <p className="text-[11px] text-slate-400">
-                Lia camera chậm qua cả lớp — thẻ tự động khóa đáp án A/B/C/D theo hướng xoay
+                {isSyncedWithSession
+                  ? 'Đang tự nhận câu hỏi mới từ Laptop và gửi kết quả trực tiếp về TV'
+                  : 'Lia camera chậm qua cả lớp — thẻ tự động khóa đáp án A/B/C/D theo hướng xoay'}
               </p>
             </div>
           </div>
@@ -403,10 +485,7 @@ export default function PlickersScannerModal({
           <div className="flex items-center gap-2 flex-wrap">
             <select
               value={selectedClassId}
-              onChange={e => {
-                setUserChoseBlankCards(e.target.value === '');
-                setSelectedClassId(e.target.value);
-              }}
+              onChange={e => handleSelectClass(e.target.value)}
               className="px-2.5 py-1.5 bg-slate-800 border border-slate-700 rounded-lg text-xs text-white font-semibold"
               title="Chọn lớp để ghép số thẻ với tên học sinh"
             >
