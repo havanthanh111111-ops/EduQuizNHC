@@ -86,6 +86,12 @@ export default function PlickersScannerModal({
   const [selectedClassId, setSelectedClassId] = useState<string>(
     initialClassId || classes[0]?.id || ''
   );
+  const [userChoseBlankCards, setUserChoseBlankCards] = useState<boolean>(false);
+  useEffect(() => {
+    if (!userChoseBlankCards && !selectedClassId && classes.length > 0) {
+      setSelectedClassId(initialClassId || classes[0].id);
+    }
+  }, [classes, initialClassId, selectedClassId, userChoseBlankCards]);
   const [cameraError, setCameraError] = useState<string>('');
   const [liveDetections, setLiveDetections] = useState<PlickersDetection[]>([]);
   const [revealCorrect, setRevealCorrect] = useState<boolean>(false);
@@ -397,7 +403,10 @@ export default function PlickersScannerModal({
           <div className="flex items-center gap-2 flex-wrap">
             <select
               value={selectedClassId}
-              onChange={e => setSelectedClassId(e.target.value)}
+              onChange={e => {
+                setUserChoseBlankCards(e.target.value === '');
+                setSelectedClassId(e.target.value);
+              }}
               className="px-2.5 py-1.5 bg-slate-800 border border-slate-700 rounded-lg text-xs text-white font-semibold"
               title="Chọn lớp để ghép số thẻ với tên học sinh"
             >
