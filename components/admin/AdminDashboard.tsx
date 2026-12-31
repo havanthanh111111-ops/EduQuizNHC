@@ -408,7 +408,7 @@ export default function AdminDashboard() {
           allQuizzesLoadedRef.current = true;
         }
         if (cls) setClasses(cls);
-      } else if (tab === 'paper_grader') {
+      } else if (tab === 'paper_grader' || tab === 'review') {
         const hasQuizzes = allQuizzesLoadedRef.current && quizzesRef.current.length > 0;
         const hasClasses = classesRef.current.length > 0;
         const hasAllStudents = studentsRef.current.length > 0 && (!sSearch || studentsRef.current.length >= studentsTotal);
