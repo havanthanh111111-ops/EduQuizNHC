@@ -88,7 +88,20 @@ const getInitialQuizFilters = () => {
 };
 
 export default function AdminDashboard() {
-  const [activeTab, setActiveTab] = useState<AdminTab>('quizzes');
+  const initialRemotePlickers = useMemo(() => {
+    try {
+      const params = new URLSearchParams(window.location.search);
+      return {
+        sessionId: params.get('plickers_session') || null,
+        classId: params.get('class') || null,
+      };
+    } catch {
+      return { sessionId: null, classId: null };
+    }
+  }, []);
+  const [activeTab, setActiveTab] = useState<AdminTab>(
+    initialRemotePlickers.sessionId ? 'review' : 'quizzes'
+  );
   const [activeReviewQuizId, setActiveReviewQuizId] = useState<string | null>(null);
   const [activeCttQuizId, setActiveCttQuizId] = useState<string | null>(null);
   const [activePaperQuizId, setActivePaperQuizId] = useState<string | null>(null);
@@ -1866,6 +1879,8 @@ export default function AdminDashboard() {
                 quizzes={quizzes}
                 bankQuestions={allAvailableQuestions}
                 initialQuizId={activeReviewQuizId}
+                remotePlickersSessionId={initialRemotePlickers.sessionId}
+                remotePlickersClassId={initialRemotePlickers.classId}
                 classes={classes}
                 students={students}
                 onClose={() => setActiveTab('quizzes')}
