@@ -43,6 +43,8 @@ interface QuestionReviewBoardProps {
   initialQuizId?: string | null;
   remotePlickersSessionId?: string | null;
   remotePlickersClassId?: string | null;
+  onRemoteSessionConsumed?: () => void;
+  onRemoteSessionInvalid?: () => void;
   classes?: ClassRoom[];
   students?: User[];
   onClose?: () => void;
@@ -65,6 +67,8 @@ export default function QuestionReviewBoard({
   initialQuizId = null,
   remotePlickersSessionId = null,
   remotePlickersClassId = null,
+  onRemoteSessionConsumed,
+  onRemoteSessionInvalid,
   classes = [],
   students = [],
   onClose
@@ -305,8 +309,14 @@ export default function QuestionReviewBoard({
     }
     let cancelled = false;
     getLiveReviewSessionById(remotePlickersSessionId).then(session => {
-      if (cancelled || !session || session.status !== 'active') return;
+      if (cancelled) return;
       consumedRemoteSessionRef.current = remotePlickersSessionId;
+      // Xóa ngay tham số QR khỏi thanh địa chỉ để lần sau mở điện thoại không bị kẹt ở màn hình Sửa bài
+      onRemoteSessionConsumed?.();
+      if (!session || session.status !== 'active') {
+        onRemoteSessionInvalid?.();
+        return;
+      }
       pendingRemoteQuestionIdxRef.current = session.currentQuestionIndex || 0;
       lastSeenSessionUpdatedAtRef.current = session.updatedAt || '';
       setLiveSession(session);
@@ -322,11 +332,17 @@ export default function QuestionReviewBoard({
         } catch {}
       }
       setIsPlickersScannerOpen(true);
+    }).catch(() => {
+      if (!cancelled) {
+        consumedRemoteSessionRef.current = remotePlickersSessionId;
+        onRemoteSessionConsumed?.();
+        onRemoteSessionInvalid?.();
+      }
     });
     return () => {
       cancelled = true;
     };
-  }, [remotePlickersSessionId, remotePlickersClassId]);
+  }, [remotePlickersSessionId, remotePlickersClassId, onRemoteSessionConsumed, onRemoteSessionInvalid]);
 
   // Kiểm tra phiên sửa bài đố vui đang mở trên hệ thống cho đúng đề thi này & nạp thời gian riêng từng câu nếu có
   useEffect(() => {

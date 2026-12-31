@@ -398,13 +398,14 @@ export default function PlickersCardPrintModal({
                     className="border border-dashed border-slate-300 rounded-lg p-1.5 bg-white flex flex-col items-center"
                   >
                     <div
-                      className="w-full aspect-square"
+                      className="w-full"
                       dangerouslySetInnerHTML={{ __html: svg }}
                     />
-                    <div className="mt-1 text-[10px] font-semibold text-slate-500 truncate max-w-full">
-                      #{String(entry.cardNumber).padStart(2, '0')}
-                      {entry.studentName ? ` • ${entry.studentName}` : ''}
-                    </div>
+                    {!entry.studentName && (
+                      <div className="mt-1 text-[10px] font-semibold text-slate-500 truncate max-w-full">
+                        #{String(entry.cardNumber).padStart(2, '0')}
+                      </div>
+                    )}
                   </div>
                 );
               })}

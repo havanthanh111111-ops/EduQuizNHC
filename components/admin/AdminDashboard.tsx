@@ -88,7 +88,21 @@ const getInitialQuizFilters = () => {
 };
 
 export default function AdminDashboard() {
-  const initialRemotePlickers = useMemo(() => {
+  const clearRemotePlickersParams = useCallback(() => {
+    try {
+      const url = new URL(window.location.href);
+      if (url.searchParams.has('plickers_session') || url.searchParams.has('class')) {
+        url.searchParams.delete('plickers_session');
+        url.searchParams.delete('class');
+        window.history.replaceState(null, '', url.pathname + url.search + url.hash);
+      }
+    } catch {}
+  }, []);
+
+  const [remotePlickers, setRemotePlickers] = useState<{
+    sessionId: string | null;
+    classId: string | null;
+  }>(() => {
     try {
       const params = new URLSearchParams(window.location.search);
       return {
@@ -98,9 +112,9 @@ export default function AdminDashboard() {
     } catch {
       return { sessionId: null, classId: null };
     }
-  }, []);
+  });
   const [activeTab, setActiveTab] = useState<AdminTab>(
-    initialRemotePlickers.sessionId ? 'review' : 'quizzes'
+    remotePlickers.sessionId ? 'review' : 'quizzes'
   );
   const [activeReviewQuizId, setActiveReviewQuizId] = useState<string | null>(null);
   const [activeCttQuizId, setActiveCttQuizId] = useState<string | null>(null);
@@ -1879,11 +1893,21 @@ export default function AdminDashboard() {
                 quizzes={quizzes}
                 bankQuestions={allAvailableQuestions}
                 initialQuizId={activeReviewQuizId}
-                remotePlickersSessionId={initialRemotePlickers.sessionId}
-                remotePlickersClassId={initialRemotePlickers.classId}
+                remotePlickersSessionId={remotePlickers.sessionId}
+                remotePlickersClassId={remotePlickers.classId}
+                onRemoteSessionConsumed={clearRemotePlickersParams}
+                onRemoteSessionInvalid={() => {
+                  clearRemotePlickersParams();
+                  setRemotePlickers({ sessionId: null, classId: null });
+                  setActiveTab('quizzes');
+                }}
                 classes={classes}
                 students={students}
-                onClose={() => setActiveTab('quizzes')}
+                onClose={() => {
+                  clearRemotePlickersParams();
+                  setRemotePlickers({ sessionId: null, classId: null });
+                  setActiveTab('quizzes');
+                }}
               />
             </div>
           )}

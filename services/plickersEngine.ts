@@ -194,40 +194,50 @@ export function generatePlickersCardSvg(
   const mid = size / 2;
   const letterFont = Math.round(size * 0.068);
   const numFont = Math.round(size * 0.042);
-  const metaFont = Math.round(size * 0.032);
   const numStr = `#${String(cardNumber).padStart(2, '0')}`;
   const esc = (s: string) =>
     s.replace(/&/g, '&amp;').replace(/</g, '&lt;').replace(/>/g, '&gt;').replace(/"/g, '&quot;');
-  const displayName = options?.studentName ? esc(options.studentName) : '';
-  const cornerLabel = displayName
-    ? `${numStr}`
-    : `${numStr}`;
+  const rawBottomText = options?.studentName
+    ? `${options.studentName}${options?.className ? ' • ' + options.className : ''}`
+    : '';
+  const displayName = rawBottomText ? esc(rawBottomText) : '';
+  const hasFooter = Boolean(displayName);
+  const footerHeight = hasFooter ? Math.round(size * 0.088) : 0;
+  const totalHeight = size + footerHeight;
 
-  // Place tiny subtle card number in all 4 corners rotated so teacher can spot ID from any side
+  // Shrink bottom label slightly if the student's full name is unusually long so it never clips
+  const baseMetaFont = size * 0.032;
+  const metaFont = rawBottomText.length > 26
+    ? Math.max(size * 0.022, Math.round((baseMetaFont * 26) / rawBottomText.length * 10) / 10)
+    : Math.round(baseMetaFont);
+
+  // Center A/B/C/D inside the white band around the black marker square
+  const bandCenter = labelBand * 0.5;
   const cornerOffset = size * 0.055;
-  const nameBottom = displayName
-    ? `<text x="${mid}" y="${size - labelBand * 0.22}" text-anchor="middle" font-family="Arial, sans-serif" font-size="${metaFont}" font-weight="700" fill="#475569">${displayName}${options?.className ? ' • ' + esc(options.className) : ''}</text>`
+  const nameBottom = hasFooter
+    ? `<line x1="${(size * 0.05).toFixed(1)}" y1="${size}" x2="${(size * 0.95).toFixed(1)}" y2="${size}" stroke="#e2e8f0" stroke-width="1"/>
+  <text x="${mid}" y="${(size + footerHeight * 0.5 + metaFont * 0.35).toFixed(1)}" text-anchor="middle" font-family="Arial, sans-serif" font-size="${metaFont}" font-weight="700" fill="#475569">${displayName}</text>`
     : '';
 
-  return `<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 ${size} ${size}" width="${size}" height="${size}" style="display:block;background:#ffffff;shape-rendering:crispEdges;">
-  <rect x="0" y="0" width="${size}" height="${size}" fill="#ffffff"/>
+  return `<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 ${size} ${totalHeight}" width="${size}" height="${totalHeight}" style="display:block;background:#ffffff;shape-rendering:crispEdges;">
+  <rect x="0" y="0" width="${size}" height="${totalHeight}" fill="#ffffff"/>
   ${rects}
   <!-- Letters A (top), B (right), C (bottom), D (left) rotated upright when held at top -->
-  <text x="${mid}" y="${labelBand * 0.68}" text-anchor="middle" font-family="Arial, sans-serif" font-size="${letterFont}" font-weight="900" fill="#64748b">A</text>
-  <g transform="translate(${size - labelBand * 0.42}, ${mid}) rotate(90)">
-    <text x="0" y="${letterFont * 0.34}" text-anchor="middle" font-family="Arial, sans-serif" font-size="${letterFont}" font-weight="900" fill="#64748b">B</text>
+  <text x="${mid}" y="${(bandCenter + letterFont * 0.35).toFixed(1)}" text-anchor="middle" font-family="Arial, sans-serif" font-size="${letterFont}" font-weight="900" fill="#64748b">A</text>
+  <g transform="translate(${(size - bandCenter).toFixed(1)}, ${mid}) rotate(90)">
+    <text x="0" y="${(letterFont * 0.35).toFixed(1)}" text-anchor="middle" font-family="Arial, sans-serif" font-size="${letterFont}" font-weight="900" fill="#64748b">B</text>
   </g>
-  <g transform="translate(${mid}, ${size - labelBand * 0.56}) rotate(180)">
-    <text x="0" y="${letterFont * 0.34}" text-anchor="middle" font-family="Arial, sans-serif" font-size="${letterFont}" font-weight="900" fill="#64748b">C</text>
+  <g transform="translate(${mid}, ${(size - bandCenter).toFixed(1)}) rotate(180)">
+    <text x="0" y="${(letterFont * 0.35).toFixed(1)}" text-anchor="middle" font-family="Arial, sans-serif" font-size="${letterFont}" font-weight="900" fill="#64748b">C</text>
   </g>
-  <g transform="translate(${labelBand * 0.42}, ${mid}) rotate(-90)">
-    <text x="0" y="${letterFont * 0.34}" text-anchor="middle" font-family="Arial, sans-serif" font-size="${letterFont}" font-weight="900" fill="#64748b">D</text>
+  <g transform="translate(${bandCenter.toFixed(1)}, ${mid}) rotate(-90)">
+    <text x="0" y="${(letterFont * 0.35).toFixed(1)}" text-anchor="middle" font-family="Arial, sans-serif" font-size="${letterFont}" font-weight="900" fill="#64748b">D</text>
   </g>
   <!-- Subtle card numbers in corners -->
-  <text x="${cornerOffset}" y="${cornerOffset + numFont * 0.32}" text-anchor="start" font-family="Arial, sans-serif" font-size="${numFont}" font-weight="700" fill="#94a3b8">${cornerLabel}</text>
-  <text x="${size - cornerOffset}" y="${cornerOffset + numFont * 0.32}" text-anchor="end" font-family="Arial, sans-serif" font-size="${numFont}" font-weight="700" fill="#94a3b8">${cornerLabel}</text>
-  <text x="${cornerOffset}" y="${size - cornerOffset + numFont * 0.1}" text-anchor="start" font-family="Arial, sans-serif" font-size="${numFont}" font-weight="700" fill="#94a3b8">${cornerLabel}</text>
-  <text x="${size - cornerOffset}" y="${size - cornerOffset + numFont * 0.1}" text-anchor="end" font-family="Arial, sans-serif" font-size="${numFont}" font-weight="700" fill="#94a3b8">${cornerLabel}</text>
+  <text x="${cornerOffset}" y="${(cornerOffset + numFont * 0.34).toFixed(1)}" text-anchor="start" font-family="Arial, sans-serif" font-size="${numFont}" font-weight="700" fill="#94a3b8">${numStr}</text>
+  <text x="${size - cornerOffset}" y="${(cornerOffset + numFont * 0.34).toFixed(1)}" text-anchor="end" font-family="Arial, sans-serif" font-size="${numFont}" font-weight="700" fill="#94a3b8">${numStr}</text>
+  <text x="${cornerOffset}" y="${(size - cornerOffset + numFont * 0.34).toFixed(1)}" text-anchor="start" font-family="Arial, sans-serif" font-size="${numFont}" font-weight="700" fill="#94a3b8">${numStr}</text>
+  <text x="${size - cornerOffset}" y="${(size - cornerOffset + numFont * 0.34).toFixed(1)}" text-anchor="end" font-family="Arial, sans-serif" font-size="${numFont}" font-weight="700" fill="#94a3b8">${numStr}</text>
   ${nameBottom}
 </svg>`;
 }
