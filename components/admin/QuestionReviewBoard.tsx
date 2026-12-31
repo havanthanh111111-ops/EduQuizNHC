@@ -1166,12 +1166,12 @@ ${currentQ.solution ? `💡 Lời giải: ${currentQ.solution}` : ''}
   return (
     <div 
       ref={containerRef}
-      className="fixed inset-0 z-[100] w-screen h-screen flex flex-col bg-slate-950 text-slate-100 font-sans select-none overflow-hidden shadow-2xl animate-fade-in"
+      className="fixed inset-0 z-[100] w-screen h-[100dvh] flex flex-col bg-slate-950 text-slate-100 font-sans select-none overflow-hidden shadow-2xl animate-fade-in"
     >
       {/* 🔴 TOP NAVBAR TOOLBAR */}
-      <div className="bg-slate-950 border-b border-slate-800 px-4 py-2.5 flex items-center justify-between gap-3 shrink-0 z-20">
+      <div className="bg-slate-950 border-b border-slate-800 px-3 sm:px-4 py-2 flex flex-col xl:flex-row xl:items-center xl:justify-between gap-2 shrink-0 z-20">
         {/* Left: Title & Source Picker */}
-        <div className="flex items-center gap-3">
+        <div className="flex items-center gap-2 sm:gap-3 flex-wrap min-w-0">
           {onClose && (
             <button 
               onClick={handleSafeClose}
@@ -1183,7 +1183,7 @@ ${currentQ.solution ? `💡 Lời giải: ${currentQ.solution}` : ''}
             </button>
           )}
 
-          <div className="flex items-center gap-2 bg-slate-900 border border-slate-800 rounded-xl px-3 py-1.5">
+          <div className="hidden sm:flex items-center gap-2 bg-slate-900 border border-slate-800 rounded-xl px-3 py-1.5">
             <Sparkles className="w-4 h-4 text-amber-400 animate-pulse" />
             <span className="text-xs font-black uppercase tracking-wider text-amber-300">Không Gian Sửa Bài</span>
           </div>
@@ -1221,7 +1221,7 @@ ${currentQ.solution ? `💡 Lời giải: ${currentQ.solution}` : ''}
             <select
               value={selectedQuizId}
               onChange={(e) => setSelectedQuizId(e.target.value)}
-              className="bg-slate-900 border border-slate-700 text-slate-200 text-xs rounded-xl px-3 py-1.5 max-w-[220px] lg:max-w-[320px] truncate focus:outline-none focus:ring-2 focus:ring-blue-500"
+              className="bg-slate-900 border border-slate-700 text-slate-200 text-xs rounded-xl px-2.5 sm:px-3 py-1.5 flex-1 min-w-[140px] max-w-full sm:max-w-[260px] lg:max-w-[320px] truncate focus:outline-none focus:ring-2 focus:ring-blue-500"
             >
               {quizzes.length === 0 ? (
                 <option value="">Chưa có đề thi nào</option>
@@ -1251,33 +1251,37 @@ ${currentQ.solution ? `💡 Lời giải: ${currentQ.solution}` : ''}
           )}
         </div>
 
-        {/* Right Controls: Question Navigation & Display Options */}
-        <div className="flex items-center gap-2">
+        {/* Right Controls: Question Navigation & Display Options (always visible / wrappable on phones) */}
+        <div className="flex items-center gap-1.5 sm:gap-2 flex-wrap w-full xl:w-auto">
           {/* Live Review Button / Status */}
           {liveSession ? (
-            <div className="flex items-center gap-1.5 bg-rose-950/90 border border-rose-600 px-3 py-1.5 rounded-xl shadow-lg shadow-rose-950/40">
-              <span className="w-2.5 h-2.5 rounded-full bg-rose-500 animate-ping"></span>
-              <span className="text-xs font-black uppercase text-rose-300">Đang phát sóng: {liveSession.targetClassNames.join(', ')}</span>
+            <div className="flex items-center gap-1.5 bg-rose-950/90 border border-rose-600 px-2.5 py-1.5 rounded-xl shadow-lg shadow-rose-950/40 shrink-0">
+              <span className="w-2 h-2 rounded-full bg-rose-500 animate-ping"></span>
+              <span className="text-[11px] sm:text-xs font-black uppercase text-rose-300 truncate max-w-[160px] sm:max-w-none">
+                Live: {liveSession.targetClassNames.join(', ')}
+              </span>
             </div>
           ) : (
             <button
               onClick={() => setIsLiveSetupOpen(true)}
-              className="px-3 py-1.5 bg-gradient-to-r from-rose-600 to-amber-600 hover:from-rose-500 hover:to-amber-500 text-white rounded-xl text-xs font-black uppercase flex items-center gap-1.5 transition shadow-lg shadow-rose-600/30 cursor-pointer"
+              className="px-2.5 sm:px-3 py-1.5 bg-gradient-to-r from-rose-600 to-amber-600 hover:from-rose-500 hover:to-amber-500 text-white rounded-xl text-xs font-black uppercase flex items-center gap-1.5 transition shadow-lg shadow-rose-600/30 cursor-pointer shrink-0"
               title="Phát sóng buổi sửa bài đố vui trực tiếp cho các lớp"
             >
               <Radio className="w-3.5 h-3.5 text-white animate-pulse" />
-              <span>Sửa bài đố vui trực tiếp</span>
+              <span className="sm:hidden">Phát Live</span>
+              <span className="hidden sm:inline">Sửa bài đố vui trực tiếp</span>
             </button>
           )}
 
-          {/* Plickers Card Tools (Scan & Print) */}
+          {/* Plickers Card Tools (Scan & Print) — always visible with text on phones */}
           <button
             onClick={() => setIsPlickersScannerOpen(true)}
             disabled={!currentQ}
-            className="px-3 py-1.5 bg-emerald-700 hover:bg-emerald-600 border border-emerald-500/80 text-white rounded-xl text-xs font-bold flex items-center gap-1.5 transition shadow cursor-pointer disabled:opacity-40"
+            className="px-2.5 sm:px-3 py-1.5 bg-emerald-700 hover:bg-emerald-600 border border-emerald-500/80 text-white rounded-xl text-xs font-bold flex items-center gap-1.5 transition shadow cursor-pointer disabled:opacity-40 shrink-0"
             title="Quét thẻ giơ tay kiểu Plickers bằng camera để thống kê A, B, C, D ngay trên lớp"
           >
             <ScanLine className="w-3.5 h-3.5 text-emerald-200" />
+            <span className="sm:hidden">Quét thẻ</span>
             <span className="hidden sm:inline">Quét thẻ Plickers</span>
             {!liveSession && studentLiveAnswers.length > 0 && (
               <span className="bg-white/20 px-1.5 py-0.2 rounded text-[10px] font-black">{studentLiveAnswers.length}</span>
@@ -1289,11 +1293,11 @@ ${currentQ.solution ? `💡 Lời giải: ${currentQ.solution}` : ''}
               setPlickersPrintClassId(liveSession?.targetClassIds?.[0] || classes[0]?.id);
               setIsPlickersPrintOpen(true);
             }}
-            className="px-2.5 py-1.5 bg-slate-900 hover:bg-slate-800 border border-slate-700 text-emerald-300 hover:text-white rounded-xl text-xs font-bold flex items-center gap-1.5 transition cursor-pointer"
+            className="px-2.5 py-1.5 bg-slate-900 hover:bg-slate-800 border border-slate-700 text-emerald-300 hover:text-white rounded-xl text-xs font-bold flex items-center gap-1.5 transition cursor-pointer shrink-0"
             title="In bộ thẻ vuông Plickers A/B/C/D cho lớp học"
           >
             <QrCode className="w-3.5 h-3.5" />
-            <span className="hidden lg:inline">In thẻ</span>
+            <span>In thẻ</span>
           </button>
 
           {/* AI Phân Tích Bẫy Button */}
