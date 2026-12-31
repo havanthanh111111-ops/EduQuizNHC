@@ -28,7 +28,7 @@ import {
 } from 'recharts';
 import { v4 as uuidv4 } from 'uuid';
 import { format } from 'date-fns';
-import { getQuizById, getResultsMetadata, getResultsForStudents } from '../../services/storage';
+import { compareStudentsByCodeAndName, getQuizById, getResultsMetadata, getResultsForStudents } from '../../services/storage';
 import QuizPreviewModal from './QuizPreviewModal';
 import * as XLSX from 'xlsx';
 
@@ -311,7 +311,9 @@ export default function ClassManager({
   // Students belonging to the currently selected class
   const classStudents = useMemo(() => {
     if (!selectedClass) return [];
-    return students.filter(s => isStudentInClass(s, selectedClass));
+    return students
+      .filter(s => isStudentInClass(s, selectedClass))
+      .sort(compareStudentsByCodeAndName);
   }, [students, selectedClass]);
 
   // Filtered students for Tab 1

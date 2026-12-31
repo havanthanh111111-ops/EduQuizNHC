@@ -412,6 +412,27 @@ export const updateResultCode = async (id: string, code: string): Promise<void> 
 };
 
 // --- Users ---
+const getVietnameseNameKey = (fullName?: string): string => {
+  const parts = String(fullName || '').trim().split(/\s+/).filter(Boolean);
+  if (parts.length === 0) return '';
+  return `${parts[parts.length - 1]} ${parts.slice(0, -1).join(' ')}`;
+};
+
+// Sắp xếp tự nhiên theo Mã HS (MAHS - hỗ trợ đúng thứ tự số 1, 2, ..., 10), nếu trùng/thiếu MAHS thì xếp theo Tên A→Z
+export const compareStudentsByCodeAndName = (a: User, b: User): number => {
+  const codeA = String(a.studentCode || '').trim();
+  const codeB = String(b.studentCode || '').trim();
+  if (codeA && codeB) {
+    const codeCmp = codeA.localeCompare(codeB, 'vi', { numeric: true, sensitivity: 'base' });
+    if (codeCmp !== 0) return codeCmp;
+  } else if (codeA !== codeB) {
+    return codeA ? -1 : 1;
+  }
+  const nameCmp = getVietnameseNameKey(a.fullName).localeCompare(getVietnameseNameKey(b.fullName), 'vi', { sensitivity: 'base' });
+  if (nameCmp !== 0) return nameCmp;
+  return String(a.fullName || '').localeCompare(String(b.fullName || ''), 'vi', { sensitivity: 'base' });
+};
+
 export const getUsersPage = async (page: number, pageSize: number = 50, search?: string): Promise<{ data: User[], total: number }> => {
   if (!supabase) return { data: [], total: 0 };
   try {
@@ -430,7 +451,7 @@ export const getUsersPage = async (page: number, pageSize: number = 50, search?:
 
     const { data, count, error } = await query;
     if (error) throw error;
-    const users = data ? data.map((row: any) => ({ ...row.data, id: row.id } as User)) : [];
+    const users = data ? data.map((row: any) => ({ ...row.data, id: row.id } as User)).sort(compareStudentsByCodeAndName) : [];
     return { data: users, total: count || 0 };
   } catch (e) {
     console.error("Lỗi getUsersPage:", e);
@@ -465,7 +486,9 @@ export const getUsers = async (forceRefresh: boolean = false): Promise<User[]> =
             hasMore = false;
         }
     }
-    const result = allUsers.map((row: any) => ({ ...row.data, id: row.id } as User));
+    const result = allUsers
+      .map((row: any) => ({ ...row.data, id: row.id } as User))
+      .sort(compareStudentsByCodeAndName);
     memoryCache[cacheKey] = { data: result, expires: now + CACHE_TTL };
     return result;
   } catch (e) {

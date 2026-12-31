@@ -7,7 +7,7 @@ import {
   RotateCcw, RotateCw, Trash2, Download, Maximize2, Minimize2, ChevronLeft, ChevronRight,
   FileUp, BookOpen, Database, Sparkles, Eye, EyeOff, Layers, CheckCircle2,
   AlertCircle, HelpCircle, Share2, Copy, Save, Check, RefreshCw, X, Sliders, Image as ImageIcon, Loader2,
-  Radio, Tv, BarChart2, Clock, Users, Zap, Play, Square as SquareIcon, Calendar
+  Radio, Tv, BarChart2, Clock, Users, Zap, Play, Square as SquareIcon, Calendar, QrCode, ScanLine
 } from 'lucide-react';
 import LatexText from '../LatexText';
 import { parseQuestionsFromPDF, parseQuestionsFromText, generateSolutionForQuestionWithAI, safeJsonParse, stripUnresolvedDocxTokens } from '../../services/gemini';
@@ -26,9 +26,14 @@ import {
   subscribeToLiveReviewSession, 
   subscribeToStudentAnswers, 
   getStudentAnswersForQuestion,
-  resolveQuestionCorrectOption
+  resolveQuestionCorrectOption,
+  submitLiveReviewAnswer,
+  checkIsStudentAnswerCorrect
 } from '../../services/liveReviewService';
+import { PlickersAnswer } from '../../services/plickersEngine';
 import LiveReviewStatsModal from './LiveReviewStatsModal';
+import PlickersCardPrintModal from './PlickersCardPrintModal';
+import PlickersScannerModal from './PlickersScannerModal';
 
 interface QuestionReviewBoardProps {
   quizzes: Quiz[];
@@ -92,6 +97,9 @@ export default function QuestionReviewBoard({
   const [allowPracticeRetry, setAllowPracticeRetry] = useState<boolean>(true);
   const [studentLiveAnswers, setStudentLiveAnswers] = useState<LiveReviewStudentAnswer[]>([]);
   const [isStatsModalOpen, setIsStatsModalOpen] = useState<boolean>(false);
+  const [isPlickersScannerOpen, setIsPlickersScannerOpen] = useState<boolean>(false);
+  const [isPlickersPrintOpen, setIsPlickersPrintOpen] = useState<boolean>(false);
+  const [plickersPrintClassId, setPlickersPrintClassId] = useState<string | undefined>(undefined);
   const [questionCountdown, setQuestionCountdown] = useState<number>(0);
   const [isStartingLive, setIsStartingLive] = useState<boolean>(false);
   const isLockingRef = useRef<boolean>(false);
@@ -447,13 +455,60 @@ export default function QuestionReviewBoard({
 
   // Xóa kết quả đã ghi nhận của câu hiện tại (về 0)
   const handleResetQuestionAnswers = async () => {
-    if (!liveSession) return;
     setStudentLiveAnswers([]);
+    if (!liveSession) return;
     try {
       await clearLiveReviewQuestionAnswers(liveSession.id, currentIdx);
       setStudentLiveAnswers([]);
     } catch (e) {}
   };
+
+  // Ghi nhận đáp án quét từ thẻ Plickers (hoạt động cả khi đang Live lẫn offline trên máy chiếu)
+  const handleRecordPlickersAnswer = useCallback(
+    (cardNumber: number, answer: PlickersAnswer, student?: User) => {
+      const targetUser: User = student || ({
+        id: `plickers_card_${cardNumber}`,
+        fullName: `Thẻ #${String(cardNumber).padStart(2, '0')}`,
+        studentCode: `THE-${String(cardNumber).padStart(2, '0')}`,
+        role: 'student',
+      } as User);
+
+      const q = questions[currentIdx];
+      const isCorrect = q ? checkIsStudentAnswerCorrect(q, answer) : undefined;
+      const record: LiveReviewStudentAnswer = {
+        studentId: targetUser.id,
+        studentName: targetUser.fullName,
+        studentCode: targetUser.studentCode || 'N/A',
+        answer,
+        submittedAt: new Date().toISOString(),
+        isCorrect,
+        ...(liveSession?.activationId ? { activationId: liveSession.activationId } : {}),
+      };
+
+      setStudentLiveAnswers(prev => {
+        const idx = prev.findIndex(a => a.studentId === targetUser.id);
+        if (idx >= 0) {
+          const next = prev.slice();
+          next[idx] = record;
+          return next;
+        }
+        return [...prev, record];
+      });
+
+      if (liveSession) {
+        submitLiveReviewAnswer(
+          liveSession.id,
+          currentIdx,
+          targetUser,
+          answer,
+          isCorrect,
+          q,
+          liveSession.activationId
+        ).catch(() => {});
+      }
+    },
+    [currentIdx, liveSession, questions]
+  );
 
   // Khóa câu hỏi (dừng nhận trả lời)
   const handleLockQuestion = async () => {
@@ -1215,6 +1270,32 @@ ${currentQ.solution ? `💡 Lời giải: ${currentQ.solution}` : ''}
             </button>
           )}
 
+          {/* Plickers Card Tools (Scan & Print) */}
+          <button
+            onClick={() => setIsPlickersScannerOpen(true)}
+            disabled={!currentQ}
+            className="px-3 py-1.5 bg-emerald-700 hover:bg-emerald-600 border border-emerald-500/80 text-white rounded-xl text-xs font-bold flex items-center gap-1.5 transition shadow cursor-pointer disabled:opacity-40"
+            title="Quét thẻ giơ tay kiểu Plickers bằng camera để thống kê A, B, C, D ngay trên lớp"
+          >
+            <ScanLine className="w-3.5 h-3.5 text-emerald-200" />
+            <span className="hidden sm:inline">Quét thẻ Plickers</span>
+            {!liveSession && studentLiveAnswers.length > 0 && (
+              <span className="bg-white/20 px-1.5 py-0.2 rounded text-[10px] font-black">{studentLiveAnswers.length}</span>
+            )}
+          </button>
+
+          <button
+            onClick={() => {
+              setPlickersPrintClassId(liveSession?.targetClassIds?.[0] || classes[0]?.id);
+              setIsPlickersPrintOpen(true);
+            }}
+            className="px-2.5 py-1.5 bg-slate-900 hover:bg-slate-800 border border-slate-700 text-emerald-300 hover:text-white rounded-xl text-xs font-bold flex items-center gap-1.5 transition cursor-pointer"
+            title="In bộ thẻ vuông Plickers A/B/C/D cho lớp học"
+          >
+            <QrCode className="w-3.5 h-3.5" />
+            <span className="hidden lg:inline">In thẻ</span>
+          </button>
+
           {/* AI Phân Tích Bẫy Button */}
           <button
             onClick={handleGenerateAiNotes}
@@ -1575,6 +1656,17 @@ ${currentQ.solution ? `💡 Lời giải: ${currentQ.solution}` : ''}
             >
               <BarChart2 className="w-3.5 h-3.5 text-cyan-300" />
               <span>Thống kê kết quả ({studentLiveAnswers.length})</span>
+            </button>
+
+            {/* Quick Plickers Card Scan inside Live Bar */}
+            <button
+              onClick={() => setIsPlickersScannerOpen(true)}
+              disabled={!currentQ}
+              className="px-2.5 py-1.5 bg-emerald-700 hover:bg-emerald-600 border border-emerald-500 text-white font-bold rounded-xl text-xs flex items-center gap-1.5 transition cursor-pointer disabled:opacity-40"
+              title="Mở camera quét thẻ Plickers cho câu hỏi này"
+            >
+              <ScanLine className="w-3.5 h-3.5 text-emerald-200" />
+              <span>Quét thẻ</span>
             </button>
 
             {/* Reveal Answer to Students */}
@@ -2377,9 +2469,9 @@ ${currentQ.solution ? `💡 Lời giải: ${currentQ.solution}` : ''}
       )}
 
       {/* 🔴 LIVE REVIEW STATS MODAL (BIỂU ĐỒ CỘT THỐNG KÊ TRẢ LỜI CỦA HỌC SINH - YÊU CẦU 3) */}
-      {isStatsModalOpen && liveSession && (
+      {isStatsModalOpen && (liveSession || studentLiveAnswers.length > 0) && (
         <LiveReviewStatsModal
-          session={liveSession}
+          session={liveSession || undefined}
           currentQuestionIndex={currentIdx}
           currentQuestion={currentQ}
           studentAnswers={studentLiveAnswers}
@@ -2390,6 +2482,39 @@ ${currentQ.solution ? `💡 Lời giải: ${currentQ.solution}` : ''}
           onToggleShowSolution={handleToggleSolutionForStudents}
           onLockQuestion={handleLockQuestion}
           onResetAnswers={handleResetQuestionAnswers}
+        />
+      )}
+
+      {/* 🟢 PLICKERS MULTI-CARD CAMERA SCANNER */}
+      {isPlickersScannerOpen && (
+        <PlickersScannerModal
+          question={currentQ}
+          questionIndex={currentIdx}
+          classes={classes}
+          students={students}
+          initialClassId={liveSession?.targetClassIds?.[0] || classes[0]?.id}
+          existingAnswers={studentLiveAnswers}
+          onRecordAnswer={handleRecordPlickersAnswer}
+          onResetAnswers={handleResetQuestionAnswers}
+          onOpenPrintModal={cid => {
+            setPlickersPrintClassId(cid);
+            setIsPlickersPrintOpen(true);
+          }}
+          onOpenStatsModal={() => {
+            setIsPlickersScannerOpen(false);
+            setIsStatsModalOpen(true);
+          }}
+          onClose={() => setIsPlickersScannerOpen(false)}
+        />
+      )}
+
+      {/* 🟢 PLICKERS PRINTABLE CARDS GENERATOR */}
+      {isPlickersPrintOpen && (
+        <PlickersCardPrintModal
+          classes={classes}
+          students={students}
+          initialClassId={plickersPrintClassId || liveSession?.targetClassIds?.[0] || classes[0]?.id}
+          onClose={() => setIsPlickersPrintOpen(false)}
         />
       )}
     </div>
