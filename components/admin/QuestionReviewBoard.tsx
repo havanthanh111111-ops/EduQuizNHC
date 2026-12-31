@@ -7,7 +7,7 @@ import {
   RotateCcw, RotateCw, Trash2, Download, Maximize2, Minimize2, ChevronLeft, ChevronRight,
   FileUp, BookOpen, Database, Sparkles, Eye, EyeOff, Layers, CheckCircle2,
   AlertCircle, HelpCircle, Share2, Copy, Save, Check, RefreshCw, X, Sliders, Image as ImageIcon, Loader2,
-  Radio, Tv, BarChart2, Clock, Users, Zap, Play, Square as SquareIcon, Calendar, QrCode, ScanLine
+  Radio, Tv, BarChart2, Clock, Users, Zap, Play, Square as SquareIcon, Calendar, QrCode, ScanLine, Smartphone
 } from 'lucide-react';
 import LatexText from '../LatexText';
 import { parseQuestionsFromPDF, parseQuestionsFromText, generateSolutionForQuestionWithAI, safeJsonParse, stripUnresolvedDocxTokens } from '../../services/gemini';
@@ -16,6 +16,7 @@ import { getQuizById } from '../../services/storage';
 import { 
   saveLiveReviewSession, 
   getActiveLiveReviewSessions, 
+  getLiveReviewSessionById,
   activateLiveReviewQuestion, 
   extendLiveReviewQuestionTimer,
   clearLiveReviewQuestionAnswers,
@@ -30,15 +31,18 @@ import {
   submitLiveReviewAnswer,
   checkIsStudentAnswerCorrect
 } from '../../services/liveReviewService';
-import { PlickersAnswer } from '../../services/plickersEngine';
+import { PlickersAnswer, getStudentsForPlickersClass } from '../../services/plickersEngine';
 import LiveReviewStatsModal from './LiveReviewStatsModal';
 import PlickersCardPrintModal from './PlickersCardPrintModal';
-import PlickersScannerModal from './PlickersScannerModal';
+import PlickersScannerModal, { PLICKERS_LAST_CLASS_KEY } from './PlickersScannerModal';
+import PlickersRemoteModal from './PlickersRemoteModal';
 
 interface QuestionReviewBoardProps {
   quizzes: Quiz[];
   bankQuestions?: Question[];
   initialQuizId?: string | null;
+  remotePlickersSessionId?: string | null;
+  remotePlickersClassId?: string | null;
   classes?: ClassRoom[];
   students?: User[];
   onClose?: () => void;
@@ -59,6 +63,8 @@ export default function QuestionReviewBoard({
   quizzes,
   bankQuestions = [],
   initialQuizId = null,
+  remotePlickersSessionId = null,
+  remotePlickersClassId = null,
   classes = [],
   students = [],
   onClose
@@ -98,11 +104,25 @@ export default function QuestionReviewBoard({
   const [studentLiveAnswers, setStudentLiveAnswers] = useState<LiveReviewStudentAnswer[]>([]);
   const [isStatsModalOpen, setIsStatsModalOpen] = useState<boolean>(false);
   const [isPlickersScannerOpen, setIsPlickersScannerOpen] = useState<boolean>(false);
+  const [isPlickersRemoteOpen, setIsPlickersRemoteOpen] = useState<boolean>(false);
   const [isPlickersPrintOpen, setIsPlickersPrintOpen] = useState<boolean>(false);
   const [plickersPrintClassId, setPlickersPrintClassId] = useState<string | undefined>(undefined);
+  const [lastPlickersClassId, setLastPlickersClassId] = useState<string>(() => {
+    if (remotePlickersClassId) return remotePlickersClassId;
+    try {
+      return localStorage.getItem(PLICKERS_LAST_CLASS_KEY) || '';
+    } catch {
+      return '';
+    }
+  });
   const [questionCountdown, setQuestionCountdown] = useState<number>(0);
   const [isStartingLive, setIsStartingLive] = useState<boolean>(false);
   const isLockingRef = useRef<boolean>(false);
+  const pendingRemoteQuestionIdxRef = useRef<number | null>(null);
+  const lastLocalQuestionChangeRef = useRef<number>(0);
+  const lastSeenSessionUpdatedAtRef = useRef<string>('');
+  const consumedRemoteSessionRef = useRef<string | null>(null);
+  const currentIdxRef = useRef<number>(0);
 
   const getQuestionDuration = useCallback(
     (idx: number) => customDurationsPerQuestion[idx] ?? liveDurationPerQuestion,
@@ -161,6 +181,7 @@ export default function QuestionReviewBoard({
   // Loaded Questions
   const [questions, setQuestions] = useState<Question[]>([]);
   const [currentIdx, setCurrentIdx] = useState<number>(0);
+  currentIdxRef.current = currentIdx;
   const [isLoadingFile, setIsLoadingFile] = useState<boolean>(false);
   const [isLoadingQuiz, setIsLoadingQuiz] = useState<boolean>(false);
   const [titleName, setTitleName] = useState<string>('Không gian sửa bài');
@@ -207,17 +228,26 @@ export default function QuestionReviewBoard({
         setAiExplanation(null);
         if (qz.questions && qz.questions.length > 0) {
           setQuestions(qz.questions);
-          setCurrentIdx(0);
+          const nextIdx = pendingRemoteQuestionIdxRef.current !== null
+            ? Math.max(0, Math.min(qz.questions.length - 1, pendingRemoteQuestionIdxRef.current))
+            : 0;
+          pendingRemoteQuestionIdxRef.current = null;
+          setCurrentIdx(nextIdx);
         } else {
           setIsLoadingQuiz(true);
           getQuizById(selectedQuizId, true).then(fullQuiz => {
             if (isMounted) {
               if (fullQuiz && fullQuiz.questions && fullQuiz.questions.length > 0) {
                 setQuestions(fullQuiz.questions);
+                const nextIdx = pendingRemoteQuestionIdxRef.current !== null
+                  ? Math.max(0, Math.min(fullQuiz.questions.length - 1, pendingRemoteQuestionIdxRef.current))
+                  : 0;
+                pendingRemoteQuestionIdxRef.current = null;
+                setCurrentIdx(nextIdx);
               } else {
                 setQuestions([]);
+                setCurrentIdx(0);
               }
-              setCurrentIdx(0);
               setIsLoadingQuiz(false);
             }
           }).catch(err => {
@@ -268,6 +298,36 @@ export default function QuestionReviewBoard({
     return () => { isMounted = false; };
   }, [initialQuizId, quizzes]);
 
+  // Tự động kết nối thẳng vào phiên quét thẻ khi mở từ mã QR trên Laptop (Điện thoại làm tay cầm quét)
+  useEffect(() => {
+    if (!remotePlickersSessionId || consumedRemoteSessionRef.current === remotePlickersSessionId) {
+      return;
+    }
+    let cancelled = false;
+    getLiveReviewSessionById(remotePlickersSessionId).then(session => {
+      if (cancelled || !session || session.status !== 'active') return;
+      consumedRemoteSessionRef.current = remotePlickersSessionId;
+      pendingRemoteQuestionIdxRef.current = session.currentQuestionIndex || 0;
+      lastSeenSessionUpdatedAtRef.current = session.updatedAt || '';
+      setLiveSession(session);
+      setSelectedLiveClassIds(session.targetClassIds || []);
+      setSourceType('quiz');
+      setSelectedQuizId(session.quizId);
+      setCurrentIdx(session.currentQuestionIndex || 0);
+      const preferredClass = remotePlickersClassId || session.targetClassIds?.[0] || '';
+      if (preferredClass) {
+        setLastPlickersClassId(preferredClass);
+        try {
+          localStorage.setItem(PLICKERS_LAST_CLASS_KEY, preferredClass);
+        } catch {}
+      }
+      setIsPlickersScannerOpen(true);
+    });
+    return () => {
+      cancelled = true;
+    };
+  }, [remotePlickersSessionId, remotePlickersClassId]);
+
   // Kiểm tra phiên sửa bài đố vui đang mở trên hệ thống cho đúng đề thi này & nạp thời gian riêng từng câu nếu có
   useEffect(() => {
     setEditingTimeIdx(null);
@@ -287,16 +347,23 @@ export default function QuestionReviewBoard({
       if (isCancelled) return;
       if (sessions && sessions.length > 0 && selectedQuizId) {
         const match = sessions.find(s => s.quizId === selectedQuizId) || null;
-        setLiveSession(match);
-        setSelectedLiveClassIds(match?.targetClassIds || []);
-        if (!match) setStudentLiveAnswers([]);
-      } else {
+        if (match) {
+          setLiveSession(match);
+          setSelectedLiveClassIds(match.targetClassIds || []);
+          lastSeenSessionUpdatedAtRef.current = match.updatedAt || '';
+        } else if (remotePlickersSessionId && consumedRemoteSessionRef.current === remotePlickersSessionId) {
+          // Giữ nguyên phiên vừa kết nối từ mã QR
+        } else {
+          setLiveSession(null);
+          setStudentLiveAnswers([]);
+        }
+      } else if (!(remotePlickersSessionId && consumedRemoteSessionRef.current === remotePlickersSessionId)) {
         setLiveSession(null);
         setStudentLiveAnswers([]);
       }
     });
     return () => { isCancelled = true; };
-  }, [selectedQuizId]);
+  }, [selectedQuizId, remotePlickersSessionId]);
 
   // Lắng nghe cập nhật phiên sửa bài và câu trả lời học sinh theo thời gian thực
   useEffect(() => {
@@ -311,6 +378,27 @@ export default function QuestionReviewBoard({
     const unsubSession = subscribeToLiveReviewSession(liveSession.id, updated => {
       if (!isActive) return;
       if (updated) {
+        // Đồng bộ 2 chiều Laptop ↔ Điện thoại: khi thiết bị kia chuyển câu, thiết bị này tự nhảy theo
+        const isStrictlyNewer =
+          !lastSeenSessionUpdatedAtRef.current ||
+          (updated.updatedAt && updated.updatedAt > lastSeenSessionUpdatedAtRef.current);
+        const passedLocalGuard = Date.now() - lastLocalQuestionChangeRef.current > 2500;
+        if (
+          typeof updated.currentQuestionIndex === 'number' &&
+          updated.currentQuestionIndex !== currentIdxRef.current &&
+          isStrictlyNewer &&
+          passedLocalGuard
+        ) {
+          lastSeenSessionUpdatedAtRef.current = updated.updatedAt || '';
+          setCurrentIdx(updated.currentQuestionIndex);
+          setStudentLiveAnswers([]);
+          setShowCorrectAnswer(false);
+          setShowSolution(false);
+          setAiExplanation(null);
+        } else if (isStrictlyNewer && updated.updatedAt) {
+          lastSeenSessionUpdatedAtRef.current = updated.updatedAt;
+        }
+
         setLiveSession(prev => {
           if (
             prev &&
@@ -560,15 +648,61 @@ export default function QuestionReviewBoard({
     }
   };
 
-  // Chuyển câu hỏi & Tự động đồng bộ câu hỏi sang màn hình học sinh khi đang phát sóng
+  // Khởi tạo phiên đồng bộ nhẹ Laptop (TV) ↔ Điện thoại (quét thẻ Plickers, không tự khóa giờ)
+  const handleStartPlickersRemoteSession = async (classId: string) => {
+    const currentQuiz = quizzes.find(q => q.id === selectedQuizId);
+    const chosenClass = classes.find(c => c.id === classId);
+    const now = new Date();
+    const end = new Date(now.getTime() + 4 * 60 * 60 * 1000);
+    const newSession: LiveReviewSession = {
+      id: `live_review_${Date.now()}_${Math.random().toString(36).slice(2, 7)}`,
+      quizId: currentQuiz?.id || selectedQuizId || `plickers_${Date.now()}`,
+      quizTitle: currentQuiz?.title || titleName,
+      grade: currentQuiz?.grade || '12',
+      academicYear: currentQuiz?.academicYear,
+      targetClassIds: classId ? [classId] : [],
+      targetClassNames: chosenClass ? [chosenClass.name] : ['Plickers'],
+      startTime: now.toISOString(),
+      endTime: end.toISOString(),
+      status: 'active',
+      currentQuestionIndex: currentIdx,
+      timeLimitSeconds: 0,
+      questionActivatedAt: now.toISOString(),
+      activationId: `act_${Date.now()}_${Math.random().toString(36).slice(2, 6)}`,
+      isQuestionLocked: false,
+      showAnswer: false,
+      showSolution: false,
+      allowPracticeRetry: false,
+      createdAt: now.toISOString(),
+      updatedAt: now.toISOString(),
+    };
+
+    if (classId) {
+      setLastPlickersClassId(classId);
+      try {
+        localStorage.setItem(PLICKERS_LAST_CLASS_KEY, classId);
+      } catch {}
+    }
+    setStudentLiveAnswers([]);
+    lastLocalQuestionChangeRef.current = Date.now();
+    lastSeenSessionUpdatedAtRef.current = newSession.updatedAt || '';
+    await saveLiveReviewSession(newSession);
+    setLiveSession(newSession);
+  };
+
+  // Chuyển câu hỏi & Tự động đồng bộ câu hỏi sang màn hình học sinh / điện thoại quét thẻ
   const handleChangeQuestion = (newIdx: number) => {
-    setCurrentIdx(newIdx);
+    const clamped = Math.max(0, Math.min(Math.max(0, questions.length - 1), newIdx));
+    lastLocalQuestionChangeRef.current = Date.now();
+    setCurrentIdx(clamped);
     setStudentLiveAnswers([]);
     setShowCorrectAnswer(false);
     setShowSolution(false);
     setAiExplanation(null);
     if (liveSession) {
-      activateLiveReviewQuestion(liveSession, newIdx, getQuestionDuration(newIdx)).then(updated => {
+      const nextDuration = liveSession.timeLimitSeconds === 0 ? 0 : getQuestionDuration(clamped);
+      activateLiveReviewQuestion(liveSession, clamped, nextDuration).then(updated => {
+        lastSeenSessionUpdatedAtRef.current = updated.updatedAt || '';
         setLiveSession(updated);
       }).catch(() => {});
     }
@@ -1273,10 +1407,10 @@ ${currentQ.solution ? `💡 Lời giải: ${currentQ.solution}` : ''}
             </button>
           )}
 
-          {/* Plickers Card Tools (Scan & Print) — always visible with text on phones */}
+          {/* Plickers Card Tools (Scan, Phone Remote QR & Print) — always visible with text on phones */}
           <button
             onClick={() => setIsPlickersScannerOpen(true)}
-            disabled={!currentQ}
+            disabled={!currentQ && !liveSession}
             className="px-2.5 sm:px-3 py-1.5 bg-emerald-700 hover:bg-emerald-600 border border-emerald-500/80 text-white rounded-xl text-xs font-bold flex items-center gap-1.5 transition shadow cursor-pointer disabled:opacity-40 shrink-0"
             title="Quét thẻ giơ tay kiểu Plickers bằng camera để thống kê A, B, C, D ngay trên lớp"
           >
@@ -1289,8 +1423,22 @@ ${currentQ.solution ? `💡 Lời giải: ${currentQ.solution}` : ''}
           </button>
 
           <button
+            onClick={() => setIsPlickersRemoteOpen(true)}
+            disabled={!currentQ && !liveSession}
+            className="px-2.5 py-1.5 bg-sky-800 hover:bg-sky-700 border border-sky-500/70 text-white rounded-xl text-xs font-bold flex items-center gap-1.5 transition cursor-pointer disabled:opacity-40 shrink-0"
+            title="Hiện mã QR kết nối điện thoại quét thẻ đồng bộ trực tiếp với Laptop/TV"
+          >
+            <Smartphone className="w-3.5 h-3.5 text-sky-200" />
+            <span className="sm:hidden">QR ĐT</span>
+            <span className="hidden sm:inline">Kết nối ĐT</span>
+          </button>
+
+          <button
             onClick={() => {
-              setPlickersPrintClassId(liveSession?.targetClassIds?.[0] || classes[0]?.id);
+              const preferred = lastPlickersClassId && lastPlickersClassId !== '__blank__'
+                ? lastPlickersClassId
+                : (liveSession?.targetClassIds?.[0] || classes[0]?.id);
+              setPlickersPrintClassId(preferred);
               setIsPlickersPrintOpen(true);
             }}
             className="px-2.5 py-1.5 bg-slate-900 hover:bg-slate-800 border border-slate-700 text-emerald-300 hover:text-white rounded-xl text-xs font-bold flex items-center gap-1.5 transition cursor-pointer shrink-0"
@@ -1586,7 +1734,8 @@ ${currentQ.solution ? `💡 Lời giải: ${currentQ.solution}` : ''}
             <div className="flex items-center gap-2 bg-rose-900/70 border border-rose-600 px-3 py-1 rounded-xl text-white">
               <Radio className="w-4 h-4 text-rose-400 animate-pulse" />
               <span className="text-xs font-black uppercase tracking-wider">
-                ĐỐ VUI TRỰC TIẾP: <span className="text-amber-300">{liveSession.targetClassNames.join(', ')}</span>
+                {liveSession.timeLimitSeconds <= 0 ? 'ĐỒNG BỘ PLICKERS:' : 'ĐỐ VUI TRỰC TIẾP:'}{' '}
+                <span className="text-amber-300">{liveSession.targetClassNames.join(', ')}</span>
               </span>
             </div>
 
@@ -1594,13 +1743,19 @@ ${currentQ.solution ? `💡 Lời giải: ${currentQ.solution}` : ''}
             <div className={`flex items-center gap-1.5 px-3 py-1 rounded-xl border font-mono font-bold text-xs ${
               liveSession.isQuestionLocked 
                 ? 'bg-slate-800 border-slate-700 text-slate-400' 
-                : questionCountdown <= 10 
-                  ? 'bg-rose-900/90 border-rose-500 text-rose-200 animate-bounce' 
-                  : 'bg-emerald-950 border-emerald-600 text-emerald-300'
+                : liveSession.timeLimitSeconds <= 0
+                  ? 'bg-emerald-950 border-emerald-600 text-emerald-300'
+                  : questionCountdown <= 10 
+                    ? 'bg-rose-900/90 border-rose-500 text-rose-200 animate-bounce' 
+                    : 'bg-emerald-950 border-emerald-600 text-emerald-300'
             }`}>
               <Clock className="w-3.5 h-3.5" />
               <span>
-                {liveSession.isQuestionLocked ? 'ĐÃ KHÓA CÂU' : `${questionCountdown}s`}
+                {liveSession.isQuestionLocked
+                  ? 'ĐÃ KHÓA CÂU'
+                  : liveSession.timeLimitSeconds <= 0
+                    ? 'Mở tự do'
+                    : `${questionCountdown}s`}
               </span>
             </div>
 
@@ -1662,7 +1817,7 @@ ${currentQ.solution ? `💡 Lời giải: ${currentQ.solution}` : ''}
               <span>Thống kê kết quả ({studentLiveAnswers.length})</span>
             </button>
 
-            {/* Quick Plickers Card Scan inside Live Bar */}
+            {/* Quick Plickers Card Scan & QR Remote inside Live Bar */}
             <button
               onClick={() => setIsPlickersScannerOpen(true)}
               disabled={!currentQ}
@@ -1671,6 +1826,15 @@ ${currentQ.solution ? `💡 Lời giải: ${currentQ.solution}` : ''}
             >
               <ScanLine className="w-3.5 h-3.5 text-emerald-200" />
               <span>Quét thẻ</span>
+            </button>
+
+            <button
+              onClick={() => setIsPlickersRemoteOpen(true)}
+              className="px-2.5 py-1.5 bg-sky-800 hover:bg-sky-700 border border-sky-500 text-white font-bold rounded-xl text-xs flex items-center gap-1.5 transition cursor-pointer"
+              title="Hiện mã QR kết nối điện thoại quét thẻ đồng bộ với Laptop"
+            >
+              <Smartphone className="w-3.5 h-3.5 text-sky-200" />
+              <span>QR ĐT</span>
             </button>
 
             {/* Reveal Answer to Students */}
@@ -2494,10 +2658,16 @@ ${currentQ.solution ? `💡 Lời giải: ${currentQ.solution}` : ''}
         <PlickersScannerModal
           question={currentQ}
           questionIndex={currentIdx}
+          totalQuestions={questions.length}
           classes={classes}
           students={students}
-          initialClassId={liveSession?.targetClassIds?.[0] || classes[0]?.id}
+          initialClassId={
+            lastPlickersClassId || liveSession?.targetClassIds?.[0] || classes[0]?.id
+          }
+          isSyncedWithSession={Boolean(liveSession)}
           existingAnswers={studentLiveAnswers}
+          onClassChange={cid => setLastPlickersClassId(cid)}
+          onNavigateQuestion={handleChangeQuestion}
           onRecordAnswer={handleRecordPlickersAnswer}
           onResetAnswers={handleResetQuestionAnswers}
           onOpenPrintModal={cid => {
@@ -2512,12 +2682,45 @@ ${currentQ.solution ? `💡 Lời giải: ${currentQ.solution}` : ''}
         />
       )}
 
+      {/* 🟢 PLICKERS REMOTE PHONE QR PAIRING MODAL */}
+      {isPlickersRemoteOpen && (
+        <PlickersRemoteModal
+          liveSession={liveSession}
+          quizTitle={titleName}
+          currentQuestionIndex={currentIdx}
+          classes={classes}
+          defaultClassId={
+            (lastPlickersClassId && lastPlickersClassId !== '__blank__' ? lastPlickersClassId : '') ||
+            liveSession?.targetClassIds?.[0] ||
+            classes[0]?.id ||
+            ''
+          }
+          answersCount={studentLiveAnswers.length}
+          classStudentCount={(() => {
+            const cid =
+              liveSession?.targetClassIds?.[0] ||
+              (lastPlickersClassId && lastPlickersClassId !== '__blank__' ? lastPlickersClassId : '') ||
+              classes[0]?.id ||
+              '';
+            return cid ? getStudentsForPlickersClass(students, cid, classes).length : 0;
+          })()}
+          onStartRemoteSession={handleStartPlickersRemoteSession}
+          onOpenScannerHere={() => setIsPlickersScannerOpen(true)}
+          onClose={() => setIsPlickersRemoteOpen(false)}
+        />
+      )}
+
       {/* 🟢 PLICKERS PRINTABLE CARDS GENERATOR */}
       {isPlickersPrintOpen && (
         <PlickersCardPrintModal
           classes={classes}
           students={students}
-          initialClassId={plickersPrintClassId || liveSession?.targetClassIds?.[0] || classes[0]?.id}
+          initialClassId={
+            plickersPrintClassId ||
+            (lastPlickersClassId && lastPlickersClassId !== '__blank__' ? lastPlickersClassId : '') ||
+            liveSession?.targetClassIds?.[0] ||
+            classes[0]?.id
+          }
           onClose={() => setIsPlickersPrintOpen(false)}
         />
       )}
