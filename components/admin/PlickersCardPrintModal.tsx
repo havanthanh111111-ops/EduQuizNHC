@@ -1,4 +1,4 @@
-import React, { useMemo, useState } from 'react';
+import React, { useEffect, useMemo, useState } from 'react';
 import { ClassRoom, User } from '../../types';
 import {
   MAX_PLICKERS_CARDS,
@@ -35,6 +35,13 @@ export default function PlickersCardPrintModal({
   const [selectedClassId, setSelectedClassId] = useState<string>(
     initialClassId || classes[0]?.id || ''
   );
+  const [userManuallyPickedBlank, setUserManuallyPickedBlank] = useState<boolean>(false);
+  useEffect(() => {
+    if (!selectedClassId && classes.length > 0) {
+      setSelectedClassId(initialClassId || classes[0].id);
+      if (!userManuallyPickedBlank) setMode('class');
+    }
+  }, [classes, initialClassId, selectedClassId, userManuallyPickedBlank]);
   const [blankCount, setBlankCount] = useState<number>(40);
   const [layout, setLayout] = useState<LayoutPerPage>(2);
   const [showNamesOnCards, setShowNamesOnCards] = useState<boolean>(true);
@@ -249,7 +256,10 @@ export default function PlickersCardPrintModal({
               <div className="text-xs font-bold uppercase text-slate-500">1. Danh sách thẻ</div>
               <div className="grid grid-cols-2 gap-2">
                 <button
-                  onClick={() => setMode('class')}
+                  onClick={() => {
+                    setUserManuallyPickedBlank(false);
+                    setMode('class');
+                  }}
                   className={`py-2 px-3 rounded-lg text-xs font-bold border transition cursor-pointer ${
                     mode === 'class'
                       ? 'bg-emerald-600 text-white border-emerald-600'
@@ -259,7 +269,10 @@ export default function PlickersCardPrintModal({
                   Theo lớp học
                 </button>
                 <button
-                  onClick={() => setMode('blank')}
+                  onClick={() => {
+                    setUserManuallyPickedBlank(true);
+                    setMode('blank');
+                  }}
                   className={`py-2 px-3 rounded-lg text-xs font-bold border transition cursor-pointer ${
                     mode === 'blank'
                       ? 'bg-emerald-600 text-white border-emerald-600'
