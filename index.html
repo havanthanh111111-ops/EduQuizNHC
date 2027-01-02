@@ -40,6 +40,27 @@
       ::-webkit-scrollbar-thumb:hover {
         background: #64748b;
       }
+      .review-scrollbar {
+        overflow-y: auto;
+        overscroll-behavior: contain;
+        -webkit-overflow-scrolling: touch;
+      }
+      .review-scrollbar::-webkit-scrollbar {
+        width: 12px;
+        height: 12px;
+      }
+      .review-scrollbar::-webkit-scrollbar-track {
+        background: #0f172a;
+        border-left: 1px solid #1e293b;
+      }
+      .review-scrollbar::-webkit-scrollbar-thumb {
+        background: #64748b;
+        border-radius: 9999px;
+        border: 2px solid #0f172a;
+      }
+      .review-scrollbar::-webkit-scrollbar-thumb:hover {
+        background: #94a3b8;
+      }
     </style>
 
     <!-- PDF.js CDN cho bộ bóc tách và cắt ảnh tự động từ file PDF -->
