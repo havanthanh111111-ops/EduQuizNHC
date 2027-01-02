@@ -225,46 +225,80 @@ export default function PlickersScannerModal({
     }
   }, []);
 
-  // Open camera stream
-  useEffect(() => {
-    let cancelled = false;
+  const isStartingCameraRef = useRef<boolean>(false);
+  const isMountedRef = useRef<boolean>(true);
+
+  const attachStreamToVideo = useCallback(() => {
+    const video = videoRef.current;
+    const stream = streamRef.current;
+    if (!video || !stream) return;
+    if (video.srcObject !== stream) {
+      video.srcObject = stream;
+    }
+    video.play().catch(() => {});
+  }, []);
+
+  const startCamera = useCallback(async () => {
+    if (isStartingCameraRef.current) return;
     setCameraError('');
     if (!navigator.mediaDevices?.getUserMedia) {
       setCameraError('Trình duyệt không hỗ trợ mở Camera trực tiếp. Bạn có thể bấm "Chụp ảnh lớp" bên dưới.');
       return;
     }
 
-    navigator.mediaDevices
-      .getUserMedia({
+    // Reuse existing live stream immediately if still active
+    const existing = streamRef.current;
+    if (existing && existing.getVideoTracks().some(t => t.readyState === 'live')) {
+      attachStreamToVideo();
+      return;
+    }
+
+    isStartingCameraRef.current = true;
+    stopCamera();
+    try {
+      const stream = await navigator.mediaDevices.getUserMedia({
         video: {
           facingMode: { ideal: 'environment' },
           width: { ideal: 1280 },
           height: { ideal: 720 },
         },
         audio: false,
-      })
-      .then(stream => {
-        if (cancelled) {
-          stream.getTracks().forEach(t => t.stop());
-          return;
-        }
-        streamRef.current = stream;
-        if (videoRef.current) {
-          videoRef.current.srcObject = stream;
-          videoRef.current.play().catch(() => {});
-        }
-      })
-      .catch(err => {
-        if (!cancelled) {
-          setCameraError('Không mở được Camera: ' + (err?.message || 'Vui lòng cấp quyền Camera'));
-        }
       });
+      if (!isMountedRef.current) {
+        stream.getTracks().forEach(t => t.stop());
+        return;
+      }
+      streamRef.current = stream;
+      attachStreamToVideo();
+    } catch (err: any) {
+      if (isMountedRef.current) {
+        setCameraError('Không mở được Camera: ' + (err?.message || 'Vui lòng cấp quyền Camera'));
+      }
+    } finally {
+      isStartingCameraRef.current = false;
+    }
+  }, [attachStreamToVideo, stopCamera]);
 
+  // Clean up camera stream on unmount
+  useEffect(() => {
+    isMountedRef.current = true;
     return () => {
-      cancelled = true;
+      isMountedRef.current = false;
       stopCamera();
     };
   }, [stopCamera]);
+
+  // Start or resume camera preview instantly whenever scanner view is visible
+  const showingSyncedRemotePanel = isSyncedWithSession && isStatsVisible;
+  useEffect(() => {
+    if (showingSyncedRemotePanel) return;
+    const existing = streamRef.current;
+    if (existing && existing.getVideoTracks().some(t => t.readyState === 'live')) {
+      attachStreamToVideo();
+    } else if (!cameraError) {
+      startCamera();
+    }
+  }, [showingSyncedRemotePanel, cameraError, attachStreamToVideo, startCamera]);
 
   const commitDetections = useCallback(
     (detections: PlickersDetection[], immediateAll = false) => {
@@ -449,8 +483,6 @@ export default function PlickersScannerModal({
     }
   };
 
-  const showingSyncedRemotePanel = isSyncedWithSession && isStatsVisible;
-
   return (
     <div className="fixed inset-0 z-[2180] bg-slate-950/95 lg:bg-slate-950/90 backdrop-blur-xs flex items-stretch lg:items-center justify-center p-0 lg:p-4">
       <div className="bg-slate-900 lg:border border-slate-700 lg:rounded-2xl w-full h-full lg:h-auto lg:max-w-6xl lg:max-h-[94vh] flex flex-col overflow-hidden shadow-2xl text-white">
@@ -560,7 +592,7 @@ export default function PlickersScannerModal({
         </div>
 
         {/* Main Content */}
-        {showingSyncedRemotePanel ? (
+        {showingSyncedRemotePanel && (
           /* SIMPLIFIED TV REMOTE CONTROL VIEW (while Laptop/TV displays the Stats Chart) */
           <div className="flex-1 flex flex-col justify-between p-4 sm:p-6 overflow-y-auto bg-gradient-to-b from-slate-950 via-slate-900 to-slate-950">
             <div className="max-w-lg w-full mx-auto space-y-5 my-auto">
@@ -663,8 +695,16 @@ export default function PlickersScannerModal({
               )}
             </div>
           </div>
-        ) : (
-          <div className="flex-1 overflow-y-auto lg:overflow-hidden flex flex-col lg:grid lg:grid-cols-12 min-h-0">
+        )}
+
+        {/* Keep scanner & video element mounted so resuming from stats is instant with no black screen */}
+        <div
+          className={
+            showingSyncedRemotePanel
+              ? 'hidden'
+              : 'flex-1 overflow-y-auto lg:overflow-hidden flex flex-col lg:grid lg:grid-cols-12 min-h-0'
+          }
+        >
             {/* Camera Arena */}
             <div className="lg:col-span-7 bg-black p-2 sm:p-3 flex flex-col items-center justify-center relative flex-1 min-h-[280px] lg:min-h-0">
               {photoToast && (
@@ -994,8 +1034,7 @@ export default function PlickersScannerModal({
                 </span>
               </button>
             </div>
-          </div>
-        )}
+        </div>
       </div>
     </div>
   );
