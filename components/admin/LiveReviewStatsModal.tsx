@@ -134,6 +134,13 @@ export default function LiveReviewStatsModal({
         }
       });
 
+      const optionColors: Record<string, string> = {
+        A: '#3b82f6',
+        B: '#f59e0b',
+        C: '#a855f7',
+        D: '#f43f5e'
+      };
+
       return ['A', 'B', 'C', 'D'].map((key, keyIdx) => {
         const count = counts[key] || 0;
         const percent = totalResponses > 0 ? Math.round((count / totalResponses) * 100) : 0;
@@ -143,8 +150,8 @@ export default function LiveReviewStatsModal({
           option: key,
           count,
           percent,
-          isCorrect,
-          fill: isCorrect ? '#10b981' : '#3b82f6'
+          isCorrect: showAnswer ? isCorrect : false,
+          fill: showAnswer ? (isCorrect ? '#10b981' : '#64748b') : optionColors[key]
         };
       });
     }
@@ -199,11 +206,11 @@ export default function LiveReviewStatsModal({
         option: val,
         count,
         percent,
-        isCorrect,
-        fill: isCorrect ? '#10b981' : '#6366f1'
+        isCorrect: showAnswer ? isCorrect : false,
+        fill: showAnswer && isCorrect ? '#10b981' : '#6366f1'
       };
     });
-  }, [question, answers, totalResponses]);
+  }, [question, answers, totalResponses, showAnswer]);
 
   // Lọc danh sách học sinh theo ô tìm kiếm
   const filteredAnswers = useMemo(() => {
@@ -267,7 +274,7 @@ export default function LiveReviewStatsModal({
               </span>
             </div>
 
-            {question.correctAnswer && (
+            {showAnswer && question.correctAnswer && (
               <div className="flex items-center gap-2 px-3.5 py-1.5 bg-emerald-50 border border-emerald-200 rounded-xl text-emerald-800">
                 <CheckCircle2 size={16} className="text-emerald-600" />
                 <span className="text-xs font-black">
@@ -519,7 +526,7 @@ export default function LiveReviewStatsModal({
                             </span>
                           </td>
                           <td className="p-3 text-center">
-                            {question.correctAnswer || question.type === 'group-tf' ? (
+                            {showAnswer && (question.correctAnswer || question.type === 'group-tf') ? (
                               isCorrect ? (
                                 <span className="px-2.5 py-1 bg-emerald-50 text-emerald-700 rounded-md text-[10px] font-black uppercase border border-emerald-200 inline-flex items-center gap-1">
                                   <CheckCircle2 size={12} /> Chính xác
@@ -530,7 +537,7 @@ export default function LiveReviewStatsModal({
                                 </span>
                               )
                             ) : (
-                              <span className="text-slate-400 text-[10px]">Chưa chấm</span>
+                              <span className="text-slate-400 text-[10px]">{showAnswer ? 'Chưa chấm' : 'Đang ẩn'}</span>
                             )}
                           </td>
                           <td className="p-3 text-right text-slate-400 text-[11px] font-mono">
