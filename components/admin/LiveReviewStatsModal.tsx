@@ -228,46 +228,52 @@ export default function LiveReviewStatsModal({
   if (!question) return null;
 
   return (
-    <div className="fixed inset-0 bg-slate-950/70 backdrop-blur-md z-[1000] flex items-center justify-center p-4 animate-fade-in">
-      <div className="bg-white w-full max-w-4xl max-h-[92vh] rounded-[2.5rem] shadow-2xl border border-slate-200 flex flex-col overflow-hidden">
+    <div className="fixed inset-0 bg-slate-950/70 backdrop-blur-md z-[1000] flex items-center justify-center p-2 sm:p-3 animate-fade-in">
+      <div
+        className={`bg-white w-full max-w-5xl rounded-3xl shadow-2xl border border-slate-200 flex flex-col overflow-hidden ${
+          totalResponses > 0 && activeTab === 'chart'
+            ? 'h-[94vh] max-h-[94vh]'
+            : 'max-h-[94vh]'
+        }`}
+      >
         {/* HEADER MODAL */}
-        <div className="p-6 bg-gradient-to-r from-blue-900 via-indigo-900 to-slate-900 text-white flex items-center justify-between shrink-0">
-          <div className="flex items-center gap-4">
-            <div className="w-12 h-12 bg-white/10 rounded-2xl flex items-center justify-center border border-white/20">
-              <BarChart2 className="text-amber-400" size={24} />
+        <div className="px-4 py-2.5 sm:px-5 sm:py-3 bg-gradient-to-r from-blue-900 via-indigo-900 to-slate-900 text-white flex items-center justify-between shrink-0">
+          <div className="flex items-center gap-3 min-w-0">
+            <div className="w-9 h-9 bg-white/10 rounded-xl flex items-center justify-center border border-white/20 shrink-0">
+              <BarChart2 className="text-amber-400" size={18} />
             </div>
-            <div>
-              <div className="flex items-center gap-2">
-                <span className="text-[10px] font-black uppercase tracking-wider bg-amber-400 text-slate-900 px-2.5 py-0.5 rounded-full">
+            <div className="min-w-0">
+              <div className="flex items-center gap-2 flex-wrap">
+                <span className="text-[10px] font-black uppercase tracking-wider bg-amber-400 text-slate-900 px-2 py-0.5 rounded-full">
                   Câu hỏi số {questionIndex + 1}
                 </span>
-                <span className="text-xs font-bold text-slate-300">
+                <span className="text-[11px] font-bold text-slate-300">
                   {question.type === 'mcq' ? 'Trắc nghiệm 4 lựa chọn' : question.type === 'group-tf' ? 'Đúng / Sai' : 'Trả lời ngắn'}
                 </span>
               </div>
-              <h3 className="text-lg font-black uppercase tracking-tight mt-0.5">
+              <h3 className="text-sm sm:text-base font-black uppercase tracking-tight truncate">
                 Thống kê phản hồi trực tiếp của học sinh
               </h3>
             </div>
           </div>
 
-          <div className="flex items-center gap-2">
+          <div className="flex items-center gap-2 shrink-0">
             <button
               onClick={onClose}
-              className="p-2.5 text-slate-400 hover:text-white hover:bg-white/10 rounded-2xl transition-all"
+              className="p-2 text-slate-400 hover:text-white hover:bg-white/10 rounded-xl transition-all"
               title="Đóng bảng thống kê"
             >
-              <X size={20} />
+              <X size={18} />
             </button>
           </div>
         </div>
 
         {/* TOOLBAR ĐIỀU KHIỂN NHANH */}
-        <div className="p-4 bg-slate-50 border-b border-slate-200 flex flex-wrap items-center justify-between gap-3 shrink-0">
-          <div className="flex items-center gap-3">
-            <div className="flex items-center gap-2 px-3.5 py-1.5 bg-white border border-slate-200 rounded-xl shadow-2xs">
-              <Users size={16} className="text-blue-600" />
-              <span className="text-xs font-black text-slate-700">
+        <div className="px-4 py-2 bg-slate-50 border-b border-slate-200 flex flex-wrap items-center justify-between gap-2 shrink-0">
+          <div className="flex items-center gap-2 flex-wrap">
+            <div className="flex items-center gap-1.5 px-2.5 py-1 bg-white border border-slate-200 rounded-lg shadow-2xs">
+              <Users size={14} className="text-blue-600" />
+              <span className="text-[11px] font-black text-slate-700">
                 {targetClassCount > 0
                   ? `${totalResponses} / ${targetClassCount} học sinh đã trả lời`
                   : `${totalResponses} học sinh đã trả lời`}
@@ -275,9 +281,9 @@ export default function LiveReviewStatsModal({
             </div>
 
             {showAnswer && question.correctAnswer && (
-              <div className="flex items-center gap-2 px-3.5 py-1.5 bg-emerald-50 border border-emerald-200 rounded-xl text-emerald-800">
-                <CheckCircle2 size={16} className="text-emerald-600" />
-                <span className="text-xs font-black">
+              <div className="flex items-center gap-1.5 px-2.5 py-1 bg-emerald-50 border border-emerald-200 rounded-lg text-emerald-800">
+                <CheckCircle2 size={14} className="text-emerald-600" />
+                <span className="text-[11px] font-black">
                   Đáp án chuẩn: <span className="text-emerald-900 uppercase font-black">{String(question.correctAnswer)}</span>
                 </span>
               </div>
@@ -285,37 +291,37 @@ export default function LiveReviewStatsModal({
           </div>
 
           {/* Quick Action Toggles */}
-          <div className="flex items-center gap-2 flex-wrap">
+          <div className="flex items-center gap-1.5 flex-wrap">
             <button
               onClick={() => handleToggleAnswer(!showAnswer)}
-              className={`px-3 py-1.5 rounded-xl text-xs font-black uppercase transition-all flex items-center gap-1.5 border cursor-pointer ${
+              className={`px-2.5 py-1 rounded-lg text-[11px] font-black uppercase transition-all flex items-center gap-1.5 border cursor-pointer ${
                 showAnswer 
                   ? 'bg-emerald-600 text-white border-emerald-700 shadow-xs' 
                   : 'bg-white text-slate-700 border-slate-200 hover:bg-slate-100'
               }`}
             >
-              {showAnswer ? <Eye size={14} /> : <EyeOff size={14} />}
+              {showAnswer ? <Eye size={13} /> : <EyeOff size={13} />}
               <span>{showAnswer ? 'Đang hiện đáp án cho HS' : 'Hiện đáp án cho HS'}</span>
             </button>
 
             <button
               onClick={() => handleToggleSolution(!showSolution)}
-              className={`px-3 py-1.5 rounded-xl text-xs font-black uppercase transition-all flex items-center gap-1.5 border cursor-pointer ${
+              className={`px-2.5 py-1 rounded-lg text-[11px] font-black uppercase transition-all flex items-center gap-1.5 border cursor-pointer ${
                 showSolution 
                   ? 'bg-indigo-600 text-white border-indigo-700 shadow-xs' 
                   : 'bg-white text-slate-700 border-slate-200 hover:bg-slate-100'
               }`}
             >
-              <FileText size={14} />
+              <FileText size={13} />
               <span>{showSolution ? 'Đang hiện lời giải' : 'Hiện lời giải chi tiết'}</span>
             </button>
 
             {!isQuestionLocked && (
               <button
                 onClick={() => onLockQuestion && onLockQuestion()}
-                className="px-3 py-1.5 rounded-xl text-xs font-black uppercase bg-rose-50 text-rose-700 border border-rose-200 hover:bg-rose-600 hover:text-white transition-all flex items-center gap-1.5 cursor-pointer"
+                className="px-2.5 py-1 rounded-lg text-[11px] font-black uppercase bg-rose-50 text-rose-700 border border-rose-200 hover:bg-rose-600 hover:text-white transition-all flex items-center gap-1.5 cursor-pointer"
               >
-                <Clock size={14} />
+                <Clock size={13} />
                 <span>Khóa nhận bài</span>
               </button>
             )}
@@ -331,14 +337,14 @@ export default function LiveReviewStatsModal({
                     onResetAnswers();
                   }
                 }}
-                className={`px-3 py-1.5 rounded-xl text-xs font-black uppercase transition-all flex items-center gap-1.5 border cursor-pointer ${
+                className={`px-2.5 py-1 rounded-lg text-[11px] font-black uppercase transition-all flex items-center gap-1.5 border cursor-pointer ${
                   confirmReset
                     ? 'bg-rose-600 text-white border-rose-700 shadow-xs'
                     : 'bg-white text-slate-700 border-slate-300 hover:bg-rose-50 hover:text-rose-700 hover:border-rose-200'
                 }`}
                 title="Xóa toàn bộ câu trả lời hiện tại của câu này để thu thập lại từ 0"
               >
-                <RotateCcw size={14} />
+                <RotateCcw size={13} />
                 <span>{confirmReset ? 'Bấm lần nữa để xóa về 0' : 'Làm mới (0)'}</span>
               </button>
             )}
@@ -346,38 +352,38 @@ export default function LiveReviewStatsModal({
         </div>
 
         {/* TABS VIEW SWITCHER */}
-        <div className="px-6 pt-4 flex items-center justify-between border-b border-slate-100 shrink-0">
+        <div className="px-4 pt-1.5 flex items-center justify-between border-b border-slate-100 shrink-0">
           <div className="flex items-center gap-2">
             <button
               onClick={() => setActiveTab('chart')}
-              className={`pb-3 px-4 text-xs font-black uppercase transition-all border-b-2 flex items-center gap-2 ${
+              className={`pb-2 px-3 text-[11px] font-black uppercase transition-all border-b-2 flex items-center gap-1.5 ${
                 activeTab === 'chart'
                   ? 'border-blue-600 text-blue-600'
                   : 'border-transparent text-slate-400 hover:text-slate-700'
               }`}
             >
-              <BarChart2 size={16} />
+              <BarChart2 size={14} />
               <span>Biểu đồ số lượng chọn ({totalResponses})</span>
             </button>
 
             <button
               onClick={() => setActiveTab('list')}
-              className={`pb-3 px-4 text-xs font-black uppercase transition-all border-b-2 flex items-center gap-2 ${
+              className={`pb-2 px-3 text-[11px] font-black uppercase transition-all border-b-2 flex items-center gap-1.5 ${
                 activeTab === 'list'
                   ? 'border-blue-600 text-blue-600'
                   : 'border-transparent text-slate-400 hover:text-slate-700'
               }`}
             >
-              <Users size={16} />
+              <Users size={14} />
               <span>Danh sách học sinh & đáp án ({filteredAnswers.length})</span>
             </button>
           </div>
         </div>
 
         {/* BODY MODAL */}
-        <div className="p-6 overflow-y-auto flex-1 space-y-6">
+        <div className="p-3 sm:p-4 overflow-y-auto flex-1 min-h-0 flex flex-col">
           {totalResponses === 0 ? (
-            <div className="py-16 text-center space-y-3">
+            <div className="py-12 text-center space-y-3 my-auto">
               <div className="w-16 h-16 bg-slate-100 rounded-3xl mx-auto flex items-center justify-center text-slate-400">
                 <Clock size={32} className="animate-pulse" />
               </div>
@@ -389,19 +395,19 @@ export default function LiveReviewStatsModal({
               </p>
             </div>
           ) : activeTab === 'chart' ? (
-            <div className="space-y-6">
+            <div className="flex-1 min-h-0 flex flex-col gap-2.5 sm:gap-3">
               {/* BIỂU ĐỒ CỘT (RECHARTS) */}
-              <div className="bg-slate-50 p-6 rounded-3xl border border-slate-200">
-                <h4 className="text-xs font-black uppercase text-slate-600 tracking-wider mb-4 flex items-center justify-between">
+              <div className="flex-1 min-h-[140px] flex flex-col bg-slate-50 p-3 sm:p-4 rounded-2xl border border-slate-200">
+                <h4 className="text-[11px] font-black uppercase text-slate-600 tracking-wider mb-1.5 flex items-center justify-between shrink-0">
                   <span>Phân bố câu trả lời của lớp</span>
                   <span className="text-[10px] text-slate-400 font-bold lowercase">
                     {totalResponses} lượt trả lời
                   </span>
                 </h4>
 
-                <div className="h-64 w-full">
+                <div className="flex-1 min-h-0 w-full">
                   <ResponsiveContainer width="100%" height="100%">
-                    <BarChart data={chartData} margin={{ top: 20, right: 20, left: 0, bottom: 20 }}>
+                    <BarChart data={chartData} margin={{ top: 10, right: 16, left: -10, bottom: 2 }}>
                       <CartesianGrid strokeDasharray="3 3" vertical={false} stroke="#e2e8f0" />
                       <XAxis 
                         dataKey="name" 
@@ -434,7 +440,7 @@ export default function LiveReviewStatsModal({
                           return null;
                         }}
                       />
-                      <Bar dataKey="count" radius={[12, 12, 0, 0]}>
+                      <Bar dataKey="count" radius={[10, 10, 0, 0]}>
                         {chartData.map((entry, index) => (
                           <Cell 
                             key={`cell-${index}`} 
@@ -450,30 +456,31 @@ export default function LiveReviewStatsModal({
               </div>
 
               {/* CARD TỔNG KẾT TỪNG LỰA CHỌN */}
-              <div className="grid grid-cols-2 sm:grid-cols-4 gap-3">
+              <div className="grid grid-cols-2 sm:grid-cols-4 gap-2 sm:gap-2.5 shrink-0">
                 {chartData.map((item, idx) => (
                   <div
                     key={idx}
-                    className={`p-4 rounded-2xl border transition-all ${
+                    className={`px-3 py-2 sm:px-3.5 sm:py-2.5 rounded-xl border transition-all ${
                       item.isCorrect
-                        ? 'bg-emerald-50 border-emerald-300 ring-2 ring-emerald-400/20'
+                        ? 'bg-emerald-50 border-emerald-400 ring-2 ring-emerald-400/25 shadow-sm'
                         : 'bg-white border-slate-200'
                     }`}
                   >
-                    <div className="flex items-center justify-between">
-                      <span className={`text-base font-black ${item.isCorrect ? 'text-emerald-700' : 'text-slate-800'}`}>
+                    <div className="flex items-center justify-between gap-1">
+                      <span className={`text-sm font-black truncate ${item.isCorrect ? 'text-emerald-700' : 'text-slate-800'}`}>
                         {item.name}
                       </span>
                       {item.isCorrect && (
-                        <span className="p-1 bg-emerald-600 text-white rounded-lg" title="Đáp án đúng">
-                          <Check size={12} />
+                        <span className="inline-flex items-center gap-0.5 px-1.5 py-0.5 bg-emerald-600 text-white rounded-md text-[10px] font-black shrink-0" title="Đáp án đúng">
+                          <Check size={11} />
+                          <span>Đúng</span>
                         </span>
                       )}
                     </div>
-                    <div className="mt-2 flex items-baseline justify-between">
-                      <span className="text-2xl font-black text-slate-800">
+                    <div className="mt-1 flex items-baseline justify-between">
+                      <span className="text-xl sm:text-2xl font-black text-slate-800 leading-none">
                         {item.count}
-                        <span className="text-xs font-bold text-slate-400 ml-1">HS</span>
+                        <span className="text-[11px] font-bold text-slate-400 ml-1">HS</span>
                       </span>
                       <span className={`text-xs font-black ${item.isCorrect ? 'text-emerald-600' : 'text-blue-600'}`}>
                         {item.percent}%
@@ -554,13 +561,13 @@ export default function LiveReviewStatsModal({
         </div>
 
         {/* FOOTER MODAL */}
-        <div className="p-4 bg-slate-50 border-t border-slate-200 flex items-center justify-between shrink-0">
+        <div className="px-4 py-2 bg-slate-50 border-t border-slate-200 flex items-center justify-between shrink-0">
           <p className="text-[11px] text-slate-400 font-bold">
             Thống kê được cập nhật trực tiếp theo thời gian thực.
           </p>
           <button
             onClick={onClose}
-            className="px-6 py-2.5 bg-slate-900 text-white rounded-xl text-xs font-black uppercase hover:bg-slate-800 transition-all shadow-xs"
+            className="px-5 py-1.5 bg-slate-900 text-white rounded-xl text-xs font-black uppercase hover:bg-slate-800 transition-all shadow-xs"
           >
             Đóng bảng thống kê
           </button>
