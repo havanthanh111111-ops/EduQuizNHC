@@ -4,7 +4,7 @@ import {
 } from '../../types';
 import { 
   Pencil, Highlighter, Eraser, Move, Type, Square, Circle, ArrowRight,
-  RotateCcw, RotateCw, Trash2, Download, Maximize2, Minimize2, ChevronLeft, ChevronRight,
+  RotateCcw, RotateCw, Trash2, Download, Maximize2, Minimize2, ChevronLeft, ChevronRight, ChevronUp, ChevronDown,
   FileUp, BookOpen, Database, Sparkles, Eye, EyeOff, Layers, CheckCircle2,
   AlertCircle, HelpCircle, Share2, Copy, Save, Check, RefreshCw, X, Sliders, Image as ImageIcon, Loader2,
   Radio, Tv, BarChart2, Clock, Users, Zap, Play, Square as SquareIcon, Calendar, QrCode, ScanLine, Smartphone
@@ -23,6 +23,7 @@ import {
   lockLiveReviewQuestion, 
   toggleLiveReviewAnswer, 
   toggleLiveReviewSolution, 
+  toggleLiveReviewStats,
   endLiveReviewSession, 
   subscribeToLiveReviewSession, 
   subscribeToStudentAnswers, 
@@ -124,9 +125,28 @@ export default function QuestionReviewBoard({
   const isLockingRef = useRef<boolean>(false);
   const pendingRemoteQuestionIdxRef = useRef<number | null>(null);
   const lastLocalQuestionChangeRef = useRef<number>(0);
+  const lastLocalStatsChangeRef = useRef<number>(0);
+  const lastLocalAnswerChangeRef = useRef<number>(0);
+  const lastLocalSolutionChangeRef = useRef<number>(0);
   const lastSeenSessionUpdatedAtRef = useRef<string>('');
+  const lastSeenShowStatsRef = useRef<boolean | undefined>(undefined);
+  const lastSeenShowAnswerRef = useRef<boolean | undefined>(undefined);
+  const lastSeenShowSolutionRef = useRef<boolean | undefined>(undefined);
+  const isRemotePhoneModeRef = useRef<boolean>(Boolean(remotePlickersSessionId));
   const consumedRemoteSessionRef = useRef<string | null>(null);
   const currentIdxRef = useRef<number>(0);
+
+  // Khóa cuộn của trang nền (html/body) khi mở Không Gian Sửa Bài để không xuất hiện thanh trượt "chết" bên ngoài
+  useEffect(() => {
+    const prevBodyOverflow = document.body.style.overflow;
+    const prevHtmlOverflow = document.documentElement.style.overflow;
+    document.body.style.overflow = 'hidden';
+    document.documentElement.style.overflow = 'hidden';
+    return () => {
+      document.body.style.overflow = prevBodyOverflow;
+      document.documentElement.style.overflow = prevHtmlOverflow;
+    };
+  }, []);
 
   const getQuestionDuration = useCallback(
     (idx: number) => customDurationsPerQuestion[idx] ?? liveDurationPerQuestion,
@@ -196,6 +216,47 @@ export default function QuestionReviewBoard({
   const [isFullscreen, setIsFullscreen] = useState<boolean>(false);
   const [sidebarOpen, setSidebarOpen] = useState<boolean>(true);
   const [fontSize, setFontSize] = useState<'normal' | 'large' | 'xlarge'>('large');
+
+  // Dynamic Collapsible Menu Panels (set up once, collapse to maximize question space)
+  const readPanelPrefs = () => {
+    try {
+      const raw = localStorage.getItem('eduquiz_review_panels_v1');
+      if (raw) {
+        const p = JSON.parse(raw);
+        return {
+          top: typeof p.top === 'boolean' ? p.top : true,
+          draw: typeof p.draw === 'boolean' ? p.draw : false,
+          live: typeof p.live === 'boolean' ? p.live : true,
+        };
+      }
+    } catch {}
+    return { top: true, draw: false, live: true };
+  };
+  const [showTopMenu, setShowTopMenu] = useState<boolean>(() => readPanelPrefs().top);
+  const [showDrawToolbar, setShowDrawToolbar] = useState<boolean>(() => readPanelPrefs().draw);
+  const [showLiveBar, setShowLiveBar] = useState<boolean>(() => readPanelPrefs().live);
+
+  useEffect(() => {
+    try {
+      localStorage.setItem(
+        'eduquiz_review_panels_v1',
+        JSON.stringify({ top: showTopMenu, draw: showDrawToolbar, live: showLiveBar })
+      );
+    } catch {}
+  }, [showTopMenu, showDrawToolbar, showLiveBar]);
+
+  const anySecondaryPanelOpen = showTopMenu || showDrawToolbar || (Boolean(liveSession) && showLiveBar);
+  const toggleAllPanels = () => {
+    if (anySecondaryPanelOpen) {
+      setShowTopMenu(false);
+      setShowDrawToolbar(false);
+      setShowLiveBar(false);
+    } else {
+      setShowTopMenu(true);
+      setShowDrawToolbar(true);
+      if (liveSession) setShowLiveBar(true);
+    }
+  };
 
   // Drawing Canvas State
   const [activeTool, setActiveTool] = useState<DrawTool>('pen');
@@ -319,6 +380,10 @@ export default function QuestionReviewBoard({
       }
       pendingRemoteQuestionIdxRef.current = session.currentQuestionIndex || 0;
       lastSeenSessionUpdatedAtRef.current = session.updatedAt || '';
+      lastSeenShowStatsRef.current = session.showStats;
+      lastSeenShowAnswerRef.current = session.showAnswer;
+      lastSeenShowSolutionRef.current = session.showSolution;
+      isRemotePhoneModeRef.current = true;
       setLiveSession(session);
       setSelectedLiveClassIds(session.targetClassIds || []);
       setSourceType('quiz');
@@ -406,13 +471,50 @@ export default function QuestionReviewBoard({
           passedLocalGuard
         ) {
           lastSeenSessionUpdatedAtRef.current = updated.updatedAt || '';
+          lastSeenShowStatsRef.current = updated.showStats;
+          lastSeenShowAnswerRef.current = updated.showAnswer;
+          lastSeenShowSolutionRef.current = updated.showSolution;
           setCurrentIdx(updated.currentQuestionIndex);
           setStudentLiveAnswers([]);
           setShowCorrectAnswer(false);
           setShowSolution(false);
+          setIsStatsModalOpen(false);
           setAiExplanation(null);
-        } else if (isStrictlyNewer && updated.updatedAt) {
-          lastSeenSessionUpdatedAtRef.current = updated.updatedAt;
+        } else {
+          if (isStrictlyNewer && updated.updatedAt) {
+            lastSeenSessionUpdatedAtRef.current = updated.updatedAt;
+          }
+
+          // Đồng bộ mở/đóng bảng thống kê giữa Điện thoại và Laptop/TV
+          const passedStatsGuard = Date.now() - lastLocalStatsChangeRef.current > 2000;
+          if (updated.showStats !== lastSeenShowStatsRef.current) {
+            lastSeenShowStatsRef.current = updated.showStats;
+            if (passedStatsGuard && !isRemotePhoneModeRef.current) {
+              if (updated.showStats) {
+                setIsPlickersRemoteOpen(false);
+                setIsStatsModalOpen(true);
+              } else {
+                setIsStatsModalOpen(false);
+              }
+            }
+          }
+
+          // Đồng bộ bật/tắt đáp án & lời giải từ Điện thoại lên Laptop/TV
+          const passedAnsGuard = Date.now() - lastLocalAnswerChangeRef.current > 2000;
+          if (updated.showAnswer !== lastSeenShowAnswerRef.current) {
+            lastSeenShowAnswerRef.current = updated.showAnswer;
+            if (passedAnsGuard) {
+              setShowCorrectAnswer(Boolean(updated.showAnswer));
+            }
+          }
+
+          const passedSolGuard = Date.now() - lastLocalSolutionChangeRef.current > 2000;
+          if (updated.showSolution !== lastSeenShowSolutionRef.current) {
+            lastSeenShowSolutionRef.current = updated.showSolution;
+            if (passedSolGuard) {
+              setShowSolution(Boolean(updated.showSolution));
+            }
+          }
         }
 
         setLiveSession(prev => {
@@ -424,6 +526,7 @@ export default function QuestionReviewBoard({
             prev.isQuestionLocked === updated.isQuestionLocked &&
             prev.showAnswer === updated.showAnswer &&
             prev.showSolution === updated.showSolution &&
+            prev.showStats === updated.showStats &&
             prev.questionActivatedAt === updated.questionActivatedAt &&
             prev.timeLimitSeconds === updated.timeLimitSeconds &&
             prev.updatedAt === updated.updatedAt
@@ -435,6 +538,7 @@ export default function QuestionReviewBoard({
       } else {
         setLiveSession(null);
         setStudentLiveAnswers([]);
+        setIsStatsModalOpen(false);
       }
     });
 
@@ -633,24 +737,64 @@ export default function QuestionReviewBoard({
     } catch (e) {}
   };
 
-  // Bật/tắt hiện đáp án đúng cho học sinh
+  // Bật/tắt hiện đáp án đúng cho học sinh & đồng bộ TV
   const handleToggleAnswerForStudents = async (show: boolean) => {
+    lastLocalAnswerChangeRef.current = Date.now();
+    lastSeenShowAnswerRef.current = show;
     setShowCorrectAnswer(show);
     if (!liveSession) return;
     try {
       const updated = await toggleLiveReviewAnswer(liveSession, show);
+      lastSeenSessionUpdatedAtRef.current = updated.updatedAt || '';
       setLiveSession(updated);
     } catch (e) {}
   };
 
-  // Bật/tắt hiện lời giải chi tiết cho học sinh
+  // Bật/tắt hiện lời giải chi tiết cho học sinh & đồng bộ TV
   const handleToggleSolutionForStudents = async (show: boolean) => {
+    lastLocalSolutionChangeRef.current = Date.now();
+    lastSeenShowSolutionRef.current = show;
     setShowSolution(show);
     if (!liveSession) return;
     try {
       const updated = await toggleLiveReviewSolution(liveSession, show);
+      lastSeenSessionUpdatedAtRef.current = updated.updatedAt || '';
       setLiveSession(updated);
     } catch (e) {}
+  };
+
+  // Chốt đáp án & hiện bảng thống kê đồng bộ sang Laptop/TV
+  const handleLockAndShowStats = async () => {
+    lastLocalStatsChangeRef.current = Date.now();
+    lastSeenShowStatsRef.current = true;
+    if (liveSession) {
+      const optimistic: LiveReviewSession = { ...liveSession, isQuestionLocked: true, showStats: true };
+      setLiveSession(optimistic);
+      try {
+        const updated = await toggleLiveReviewStats(liveSession, true, { lock: true });
+        lastSeenSessionUpdatedAtRef.current = updated.updatedAt || '';
+        setLiveSession(updated);
+      } catch (e) {}
+    }
+    if (!isRemotePhoneModeRef.current) {
+      setIsPlickersScannerOpen(false);
+      setIsStatsModalOpen(true);
+    }
+  };
+
+  // Đóng bảng thống kê đồng bộ giữa Điện thoại và Laptop/TV
+  const handleHideStats = async () => {
+    lastLocalStatsChangeRef.current = Date.now();
+    lastSeenShowStatsRef.current = false;
+    setIsStatsModalOpen(false);
+    if (liveSession) {
+      setLiveSession(prev => (prev ? { ...prev, showStats: false } : prev));
+      try {
+        const updated = await toggleLiveReviewStats(liveSession, false);
+        lastSeenSessionUpdatedAtRef.current = updated.updatedAt || '';
+        setLiveSession(updated);
+      } catch (e) {}
+    }
   };
 
   // Dừng buổi sửa bài trực tiếp
@@ -710,10 +854,15 @@ export default function QuestionReviewBoard({
   const handleChangeQuestion = (newIdx: number) => {
     const clamped = Math.max(0, Math.min(Math.max(0, questions.length - 1), newIdx));
     lastLocalQuestionChangeRef.current = Date.now();
+    lastLocalStatsChangeRef.current = Date.now();
+    lastSeenShowStatsRef.current = false;
+    lastSeenShowAnswerRef.current = false;
+    lastSeenShowSolutionRef.current = false;
     setCurrentIdx(clamped);
     setStudentLiveAnswers([]);
     setShowCorrectAnswer(false);
     setShowSolution(false);
+    setIsStatsModalOpen(false);
     setAiExplanation(null);
     if (liveSession) {
       const nextDuration = liveSession.timeLimitSeconds === 0 ? 0 : getQuestionDuration(clamped);
@@ -1316,26 +1465,139 @@ ${currentQ.solution ? `💡 Lời giải: ${currentQ.solution}` : ''}
   return (
     <div 
       ref={containerRef}
-      className="fixed inset-0 z-[100] w-screen h-[100dvh] flex flex-col bg-slate-950 text-slate-100 font-sans select-none overflow-hidden shadow-2xl animate-fade-in"
+      className="fixed inset-0 z-[100] flex flex-col bg-slate-950 text-slate-100 font-sans select-none overflow-hidden shadow-2xl animate-fade-in"
     >
-      {/* 🔴 TOP NAVBAR TOOLBAR */}
-      <div className="bg-slate-950 border-b border-slate-800 px-3 sm:px-4 py-2 flex flex-col xl:flex-row xl:items-center xl:justify-between gap-2 shrink-0 z-20">
-        {/* Left: Title & Source Picker */}
-        <div className="flex items-center gap-2 sm:gap-3 flex-wrap min-w-0">
+      {/* ⚡ SLIM ALWAYS-VISIBLE MASTER BAR (CHỈ ~44px — BẬT/TẮT MENU ĐỘNG) */}
+      <div className="bg-slate-950 border-b border-slate-800 px-2.5 sm:px-4 py-1.5 flex items-center justify-between gap-2 shrink-0 z-30">
+        <div className="flex items-center gap-1.5 sm:gap-2 min-w-0">
           {onClose && (
-            <button 
+            <button
               onClick={handleSafeClose}
-              className="px-3 py-1.5 bg-rose-950/80 hover:bg-rose-900 border border-rose-800 text-rose-300 hover:text-white rounded-xl text-xs font-black uppercase flex items-center gap-1.5 transition shadow"
+              className="px-2.5 py-1 bg-rose-950/80 hover:bg-rose-900 border border-rose-800 text-rose-300 hover:text-white rounded-lg text-[11px] font-black uppercase flex items-center gap-1 transition cursor-pointer shrink-0"
               title="Thoát không gian sửa bài (phím ESC)"
             >
-              <X className="w-4 h-4" />
-              <span className="hidden sm:inline">Thoát Bảng</span>
+              <X className="w-3.5 h-3.5" />
+              <span className="hidden sm:inline">Thoát</span>
             </button>
           )}
 
-          <div className="hidden sm:flex items-center gap-2 bg-slate-900 border border-slate-800 rounded-xl px-3 py-1.5">
-            <Sparkles className="w-4 h-4 text-amber-400 animate-pulse" />
-            <span className="text-xs font-black uppercase tracking-wider text-amber-300">Không Gian Sửa Bài</span>
+          {questions.length > 0 && (
+            <span className="px-2 py-1 bg-slate-900 border border-slate-800 rounded-lg text-[11px] font-bold text-slate-200 whitespace-nowrap shrink-0">
+              Câu {currentIdx + 1}/{questions.length}
+            </span>
+          )}
+
+          {liveSession && (
+            <button
+              onClick={() => setShowLiveBar(v => !v)}
+              className="flex items-center gap-1.5 bg-rose-950/90 hover:bg-rose-900 border border-rose-600/80 px-2 py-1 rounded-lg text-[11px] font-bold text-rose-200 cursor-pointer shrink-0"
+              title="Bấm để bật/tắt thanh điều khiển Live"
+            >
+              <span className="w-2 h-2 rounded-full bg-rose-500 animate-ping" />
+              <span className="truncate max-w-[110px] sm:max-w-[200px]">
+                {liveSession.targetClassNames.join(', ')} • {studentLiveAnswers.length} HS
+              </span>
+            </button>
+          )}
+        </div>
+
+        {/* Dynamic Menu Panel Toggles */}
+        <div className="flex items-center gap-1 sm:gap-1.5 overflow-x-auto no-scrollbar">
+          {/* Quick 1-tap Scan & Stats shortcuts when menus are collapsed */}
+          {!showTopMenu && (
+            <button
+              onClick={() => setIsPlickersScannerOpen(true)}
+              disabled={!currentQ && !liveSession}
+              className="px-2 py-1 bg-emerald-700 hover:bg-emerald-600 border border-emerald-500/80 text-white rounded-lg text-[11px] font-bold flex items-center gap-1 cursor-pointer disabled:opacity-40 shrink-0"
+              title="Quét thẻ Plickers"
+            >
+              <ScanLine className="w-3.5 h-3.5" />
+              <span className="hidden md:inline">Quét thẻ</span>
+            </button>
+          )}
+          {liveSession && !showLiveBar && (
+            <button
+              onClick={() => setIsStatsModalOpen(true)}
+              className="px-2 py-1 bg-blue-600 hover:bg-blue-500 text-white rounded-lg text-[11px] font-bold flex items-center gap-1 cursor-pointer shrink-0"
+              title="Xem biểu đồ thống kê A/B/C/D"
+            >
+              <BarChart2 className="w-3.5 h-3.5" />
+              <span className="hidden md:inline">Thống kê</span>
+            </button>
+          )}
+
+          <button
+            onClick={() => setShowTopMenu(v => !v)}
+            className={`px-2 py-1 rounded-lg border text-[11px] font-bold flex items-center gap-1 transition cursor-pointer shrink-0 ${
+              showTopMenu
+                ? 'bg-blue-600 border-blue-500 text-white'
+                : 'bg-slate-900 border-slate-700 text-slate-300 hover:bg-slate-800 hover:text-white'
+            }`}
+            title={showTopMenu ? 'Ẩn thanh Đề & Chức năng' : 'Mở thanh Đề & Chức năng (Plickers, AI, cỡ chữ)'}
+          >
+            <Sliders className="w-3.5 h-3.5" />
+            <span className="hidden sm:inline">Đề &amp; Menu</span>
+          </button>
+
+          <button
+            onClick={() => setShowDrawToolbar(v => !v)}
+            className={`px-2 py-1 rounded-lg border text-[11px] font-bold flex items-center gap-1 transition cursor-pointer shrink-0 ${
+              showDrawToolbar
+                ? 'bg-red-600 border-red-500 text-white'
+                : 'bg-slate-900 border-slate-700 text-slate-300 hover:bg-slate-800 hover:text-white'
+            }`}
+            title={
+              showDrawToolbar
+                ? 'Tắt Bút vẽ để ẩn thanh công cụ và cuộn trang mượt bằng chuột/cảm ứng'
+                : 'Bật thanh Bút vẽ để viết / khoanh trực tiếp lên câu hỏi'
+            }
+          >
+            <Pencil className="w-3.5 h-3.5" />
+            <span className="hidden sm:inline">{showDrawToolbar ? 'Đang vẽ' : 'Bút vẽ'}</span>
+          </button>
+
+          {liveSession && (
+            <button
+              onClick={() => setShowLiveBar(v => !v)}
+              className={`px-2 py-1 rounded-lg border text-[11px] font-bold flex items-center gap-1 transition cursor-pointer shrink-0 ${
+                showLiveBar
+                  ? 'bg-rose-600 border-rose-500 text-white'
+                  : 'bg-slate-900 border-slate-700 text-slate-300 hover:bg-slate-800 hover:text-white'
+              }`}
+              title={showLiveBar ? 'Ẩn thanh Live' : 'Mở thanh Live'}
+            >
+              <Radio className="w-3.5 h-3.5" />
+              <span className="hidden sm:inline">Live</span>
+            </button>
+          )}
+
+          <button
+            onClick={toggleAllPanels}
+            className="px-2 py-1 bg-slate-800 hover:bg-slate-700 border border-slate-700 text-amber-300 rounded-lg text-[11px] font-bold flex items-center gap-1 transition cursor-pointer shrink-0"
+            title={anySecondaryPanelOpen ? 'Thu gọn toàn bộ menu để tối đa vùng xem câu hỏi' : 'Mở lại các thanh menu'}
+          >
+            {anySecondaryPanelOpen ? <ChevronUp className="w-3.5 h-3.5" /> : <ChevronDown className="w-3.5 h-3.5" />}
+            <span className="hidden sm:inline">{anySecondaryPanelOpen ? 'Thu gọn' : 'Mở menu'}</span>
+          </button>
+
+          <button
+            onClick={toggleFullscreen}
+            className="p-1.5 bg-slate-900 hover:bg-slate-800 border border-slate-800 rounded-lg text-slate-300 hover:text-white transition cursor-pointer shrink-0"
+            title={isFullscreen ? 'Thoát toàn màn hình' : 'Toàn màn hình trình chiếu'}
+          >
+            {isFullscreen ? <Minimize2 className="w-3.5 h-3.5" /> : <Maximize2 className="w-3.5 h-3.5" />}
+          </button>
+        </div>
+      </div>
+
+      {/* 🔴 COLLAPSIBLE TOP TOOLBAR: SOURCE, PLICKERS, AI & DISPLAY OPTIONS */}
+      {showTopMenu && (
+      <div className="bg-slate-950/95 border-b border-slate-800 px-3 sm:px-4 py-2 flex flex-col xl:flex-row xl:items-center xl:justify-between gap-2 shrink-0 z-20">
+        {/* Left: Source Picker */}
+        <div className="flex items-center gap-2 sm:gap-3 flex-wrap min-w-0">
+          <div className="hidden sm:flex items-center gap-1.5 bg-slate-900 border border-slate-800 rounded-xl px-2.5 py-1">
+            <Sparkles className="w-3.5 h-3.5 text-amber-400" />
+            <span className="text-[11px] font-black uppercase tracking-wider text-amber-300">Sửa Bài</span>
           </div>
 
           {/* Source Tabs */}
@@ -1528,18 +1790,21 @@ ${currentQ.solution ? `💡 Lời giải: ${currentQ.solution}` : ''}
             </button>
           </div>
 
-          {/* Fullscreen Toggle */}
+          {/* Hide Top Menu Button */}
           <button
-            onClick={toggleFullscreen}
-            className="p-2 bg-slate-900 hover:bg-slate-800 border border-slate-800 rounded-xl text-slate-300 hover:text-white transition"
-            title={isFullscreen ? 'Thoát toàn màn hình' : 'Toàn màn hình trình chiếu'}
+            onClick={() => setShowTopMenu(false)}
+            className="px-2 py-1.5 bg-slate-900 hover:bg-slate-800 border border-slate-700 rounded-xl text-slate-400 hover:text-white transition text-xs font-semibold flex items-center gap-1 cursor-pointer shrink-0"
+            title="Ẩn thanh Đề & Menu để rộng màn hình"
           >
-            {isFullscreen ? <Minimize2 className="w-4 h-4" /> : <Maximize2 className="w-4 h-4" />}
+            <ChevronUp className="w-3.5 h-3.5" />
+            <span className="hidden lg:inline">Ẩn</span>
           </button>
         </div>
       </div>
+      )}
 
-      {/* 🟢 SECONDARY TOOLBAR: INTERACTIVE DRAWING TOOLS BAR */}
+      {/* 🟢 COLLAPSIBLE SECONDARY TOOLBAR: INTERACTIVE DRAWING TOOLS BAR */}
+      {showDrawToolbar && (
       <div className="bg-slate-950/90 backdrop-blur border-b border-slate-800/80 px-4 py-1.5 flex items-center justify-between gap-2 overflow-x-auto shrink-0 z-20">
         {/* Drawing Tools Selector */}
         <div className="flex items-center gap-1">
@@ -1731,20 +1996,28 @@ ${currentQ.solution ? `💡 Lời giải: ${currentQ.solution}` : ''}
               <Share2 className="w-3.5 h-3.5" />
               <span className="hidden xl:inline">Gửi Zalo</span>
             </button>
+            <button
+              onClick={() => setShowDrawToolbar(false)}
+              className="p-1.5 bg-slate-900 hover:bg-slate-800 border border-slate-700 text-slate-400 hover:text-white rounded-lg text-xs font-semibold flex items-center gap-1 transition cursor-pointer shrink-0"
+              title="Ẩn thanh bút vẽ & chuyển sang chế độ cuộn trang"
+            >
+              <ChevronUp className="w-3.5 h-3.5" />
+            </button>
           </div>
         </div>
       </div>
+      )}
 
       {/* Copy Zalo Toast Notification */}
       {copiedToast && (
-        <div className="absolute top-24 right-6 z-50 bg-emerald-500 text-slate-950 font-bold text-xs px-4 py-2 rounded-xl shadow-2xl flex items-center gap-2 animate-bounce">
+        <div className="absolute top-14 right-6 z-50 bg-emerald-500 text-slate-950 font-bold text-xs px-4 py-2 rounded-xl shadow-2xl flex items-center gap-2 animate-bounce">
           <Check className="w-4 h-4" /> Đã copy tóm tắt câu hỏi vào Khay nhớ tạm (Zalo)!
         </div>
       )}
 
-      {/* 🔴 LIVE BROADCAST CONTROL BAR (BĂNG ĐIỀU KHIỂN ĐỐ VUI TRỰC TIẾP) */}
-      {liveSession && (
-        <div className="bg-gradient-to-r from-rose-950 via-slate-900 to-amber-950 border-b border-rose-800/80 px-4 py-2 flex items-center justify-between gap-3 flex-wrap shrink-0 z-20 shadow-xl">
+      {/* 🔴 COLLAPSIBLE LIVE BROADCAST CONTROL BAR (BĂNG ĐIỀU KHIỂN ĐỐ VUI TRỰC TIẾP) */}
+      {liveSession && showLiveBar && (
+        <div className="bg-gradient-to-r from-rose-950 via-slate-900 to-amber-950 border-b border-rose-800/80 px-3 sm:px-4 py-2 flex items-center justify-between gap-2 flex-wrap shrink-0 z-20 shadow-xl">
           {/* Status info */}
           <div className="flex items-center gap-2.5">
             <div className="flex items-center gap-2 bg-rose-900/70 border border-rose-600 px-3 py-1 rounded-xl text-white">
@@ -1890,15 +2163,23 @@ ${currentQ.solution ? `💡 Lời giải: ${currentQ.solution}` : ''}
               <X className="w-3.5 h-3.5" />
               <span>Dừng phát</span>
             </button>
+            {/* Collapse Live Bar (keeps session running!) */}
+            <button
+              onClick={() => setShowLiveBar(false)}
+              className="px-2 py-1.5 bg-slate-900 hover:bg-slate-800 border border-slate-700 text-slate-300 hover:text-white rounded-xl text-xs font-semibold flex items-center gap-1 transition cursor-pointer"
+              title="Thu gọn thanh Live (phiên vẫn đang chạy)"
+            >
+              <ChevronUp className="w-3.5 h-3.5" />
+            </button>
           </div>
         </div>
       )}
 
       {/* 🟡 MAIN CONTENT WORKSPACE: SIDEBAR & CANVAS ARENA */}
-      <div className="flex-1 flex overflow-hidden relative">
+      <div className="flex-1 min-h-0 flex overflow-hidden relative">
         {/* LEFT SIDEBAR: QUESTION LIST & SELECTOR */}
         <div 
-          className={`bg-slate-950 border-r border-slate-800 flex flex-col transition-all duration-300 z-10 shrink-0 ${
+          className={`bg-slate-950 border-r border-slate-800 flex flex-col min-h-0 transition-all duration-300 z-10 shrink-0 ${
             sidebarOpen ? 'w-64 sm:w-72' : 'w-12'
           }`}
         >
@@ -2161,9 +2442,9 @@ ${currentQ.solution ? `💡 Lời giải: ${currentQ.solution}` : ''}
         </div>
 
         {/* CENTER MAIN INTERACTIVE REVIEW ARENA */}
-        <div className="flex-1 flex flex-col bg-slate-900 overflow-hidden relative">
-          {/* Main Question Display Area with Canvas Overlay */}
-          <div className="flex-1 overflow-y-auto p-4 md:p-8 relative">
+        <div className="flex-1 min-h-0 flex flex-col bg-slate-900 overflow-hidden relative">
+          {/* Main Question Display Area with Canvas Overlay & Working Dark Scrollbar */}
+          <div className="flex-1 min-h-0 overflow-y-auto review-scrollbar p-4 md:p-6 pb-20 relative">
             {isLoadingQuiz ? (
               <div className="h-full flex flex-col items-center justify-center text-center p-6 text-slate-400 space-y-4 py-20">
                 <Loader2 className="w-12 h-12 text-blue-500 animate-spin mx-auto" />
@@ -2179,18 +2460,20 @@ ${currentQ.solution ? `💡 Lời giải: ${currentQ.solution}` : ''}
                 </p>
               </div>
             ) : (
-              <div className={`max-w-4xl mx-auto space-y-8 relative ${
+              <div className={`max-w-4xl mx-auto space-y-6 relative ${
                 fontSize === 'large' ? 'text-lg' : fontSize === 'xlarge' ? 'text-xl' : 'text-base'
               }`}>
-                {/* INTERACTIVE CANVAS OVERLAY (LỚP BẢNG VẼ TƯƠNG TÁC) */}
+                {/* INTERACTIVE CANVAS OVERLAY (Tự chuyển Cuộn trang mượt khi tắt thanh Bút vẽ) */}
                 <canvas
                   ref={canvasRef}
                   onPointerDown={handlePointerDown}
                   onPointerMove={handlePointerMove}
                   onPointerUp={handlePointerUp}
                   onPointerCancel={handlePointerUp}
-                  className={`absolute inset-0 z-30 touch-none w-full h-full pointer-events-auto ${
-                    activeTool === 'laser' ? 'cursor-none' : activeTool === 'text' ? 'cursor-text' : 'cursor-crosshair'
+                  className={`absolute inset-0 z-30 w-full h-full ${
+                    showDrawToolbar
+                      ? `touch-none pointer-events-auto ${activeTool === 'laser' ? 'cursor-none' : activeTool === 'text' ? 'cursor-text' : 'cursor-crosshair'}`
+                      : 'pointer-events-none'
                   }`}
                 />
 
@@ -2416,7 +2699,7 @@ ${currentQ.solution ? `💡 Lời giải: ${currentQ.solution}` : ''}
           </div>
 
           {/* BOTTOM NAVIGATION FOOTER BAR */}
-          <div className="bg-slate-950 border-t border-slate-800 px-6 py-3 flex items-center justify-between gap-4 shrink-0 z-20">
+          <div className="bg-slate-950 border-t border-slate-800 px-4 sm:px-6 py-2 flex items-center justify-between gap-4 shrink-0 z-20">
             {/* Prev Question */}
             <button
               onClick={() => handleChangeQuestion(Math.max(0, currentIdx - 1))}
@@ -2661,7 +2944,7 @@ ${currentQ.solution ? `💡 Lời giải: ${currentQ.solution}` : ''}
           studentAnswers={studentLiveAnswers}
           allStudents={students}
           isOpen={isStatsModalOpen}
-          onClose={() => setIsStatsModalOpen(false)}
+          onClose={handleHideStats}
           onToggleShowAnswer={handleToggleAnswerForStudents}
           onToggleShowSolution={handleToggleSolutionForStudents}
           onLockQuestion={handleLockQuestion}
@@ -2681,6 +2964,10 @@ ${currentQ.solution ? `💡 Lời giải: ${currentQ.solution}` : ''}
             lastPlickersClassId || liveSession?.targetClassIds?.[0] || classes[0]?.id
           }
           isSyncedWithSession={Boolean(liveSession)}
+          isRemoteMode={isRemotePhoneModeRef.current}
+          isStatsVisible={Boolean(liveSession?.showStats)}
+          isAnswerVisible={Boolean(liveSession?.showAnswer ?? showCorrectAnswer)}
+          isSolutionVisible={Boolean(liveSession?.showSolution ?? showSolution)}
           existingAnswers={studentLiveAnswers}
           onClassChange={cid => setLastPlickersClassId(cid)}
           onNavigateQuestion={handleChangeQuestion}
@@ -2694,6 +2981,10 @@ ${currentQ.solution ? `💡 Lời giải: ${currentQ.solution}` : ''}
             setIsPlickersScannerOpen(false);
             setIsStatsModalOpen(true);
           }}
+          onLockAndShowStats={handleLockAndShowStats}
+          onHideStats={handleHideStats}
+          onToggleAnswer={handleToggleAnswerForStudents}
+          onToggleSolution={handleToggleSolutionForStudents}
           onClose={() => setIsPlickersScannerOpen(false)}
         />
       )}
