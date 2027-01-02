@@ -12,11 +12,16 @@ import {
   BarChart2,
   Camera,
   CheckCircle2,
+  ChevronDown,
   ChevronLeft,
   ChevronRight,
+  ChevronUp,
   Eye,
   EyeOff,
+  FileText,
   Loader2,
+  Lock,
+  Monitor,
   Printer,
   Radio,
   RotateCcw,
@@ -36,6 +41,10 @@ interface PlickersScannerModalProps {
   students: User[];
   initialClassId?: string;
   isSyncedWithSession?: boolean;
+  isRemoteMode?: boolean;
+  isStatsVisible?: boolean;
+  isAnswerVisible?: boolean;
+  isSolutionVisible?: boolean;
   existingAnswers: LiveReviewStudentAnswer[];
   onClassChange?: (classId: string) => void;
   onNavigateQuestion?: (newIdx: number) => void;
@@ -43,6 +52,10 @@ interface PlickersScannerModalProps {
   onResetAnswers: () => void;
   onOpenPrintModal: (classId?: string) => void;
   onOpenStatsModal: () => void;
+  onLockAndShowStats?: () => void;
+  onHideStats?: () => void;
+  onToggleAnswer?: (show: boolean) => void;
+  onToggleSolution?: (show: boolean) => void;
   onClose: () => void;
 }
 
@@ -87,6 +100,10 @@ export default function PlickersScannerModal({
   students,
   initialClassId,
   isSyncedWithSession = false,
+  isRemoteMode = false,
+  isStatsVisible = false,
+  isAnswerVisible = false,
+  isSolutionVisible = false,
   existingAnswers,
   onClassChange,
   onNavigateQuestion,
@@ -94,6 +111,10 @@ export default function PlickersScannerModal({
   onResetAnswers,
   onOpenPrintModal,
   onOpenStatsModal,
+  onLockAndShowStats,
+  onHideStats,
+  onToggleAnswer,
+  onToggleSolution,
   onClose,
 }: PlickersScannerModalProps) {
   const resolvePreferredClassId = (): string => {
@@ -142,6 +163,7 @@ export default function PlickersScannerModal({
   const [soundEnabled, setSoundEnabled] = useState<boolean>(true);
   const [isScanningPhoto, setIsScanningPhoto] = useState<boolean>(false);
   const [photoToast, setPhotoToast] = useState<string>('');
+  const [showMobileRoster, setShowMobileRoster] = useState<boolean>(false);
 
   // Map cardNumber -> locked answer (synced with existingAnswers so reopening preserves tally)
   const [scannedMap, setScannedMap] = useState<Record<number, PlickersAnswer>>({});
@@ -312,7 +334,7 @@ export default function PlickersScannerModal({
 
     let running = false;
     const timer = window.setInterval(() => {
-      if (running || isScanningPhoto) return;
+      if (running || isScanningPhoto || (isSyncedWithSession && isStatsVisible)) return;
       const video = videoRef.current;
       if (!video || video.readyState < 2 || video.videoWidth === 0 || video.videoHeight === 0) return;
 
@@ -340,7 +362,7 @@ export default function PlickersScannerModal({
     return () => {
       window.clearInterval(timer);
     };
-  }, [cameraError, isScanningPhoto, commitDetections]);
+  }, [cameraError, isScanningPhoto, isSyncedWithSession, isStatsVisible, commitDetections]);
 
   // High-res photo scan fallback (great for iPhone 12MP capture across wide classrooms)
   const handleScanStillPhoto = async (e: React.ChangeEvent<HTMLInputElement>) => {
@@ -419,9 +441,19 @@ export default function PlickersScannerModal({
     return parts.slice(-2).join(' ');
   };
 
+  const handlePrimaryStatsAction = () => {
+    if (onLockAndShowStats) {
+      onLockAndShowStats();
+    } else {
+      onOpenStatsModal();
+    }
+  };
+
+  const showingSyncedRemotePanel = isSyncedWithSession && isStatsVisible;
+
   return (
-    <div className="fixed inset-0 z-[2180] bg-slate-950/90 backdrop-blur-xs flex items-center justify-center p-2 sm:p-4">
-      <div className="bg-slate-900 border border-slate-700 rounded-2xl w-full max-w-6xl max-h-[94vh] flex flex-col overflow-hidden shadow-2xl text-white">
+    <div className="fixed inset-0 z-[2180] bg-slate-950/95 lg:bg-slate-950/90 backdrop-blur-xs flex items-stretch lg:items-center justify-center p-0 lg:p-4">
+      <div className="bg-slate-900 lg:border border-slate-700 lg:rounded-2xl w-full h-full lg:h-auto lg:max-w-6xl lg:max-h-[94vh] flex flex-col overflow-hidden shadow-2xl text-white">
         {/* Hidden high-res photo capture input */}
         <input
           ref={photoInputRef}
@@ -432,27 +464,27 @@ export default function PlickersScannerModal({
           onChange={handleScanStillPhoto}
         />
 
-        {/* Header */}
-        <div className="px-4 py-3 border-b border-slate-800 bg-slate-950 flex flex-wrap items-center justify-between gap-2 shrink-0">
-          <div className="flex items-center gap-2.5">
-            <div className="w-9 h-9 rounded-xl bg-emerald-500/20 border border-emerald-400/40 flex items-center justify-center">
-              <ScanLine size={18} className="text-emerald-300" />
+        {/* Compact Header (1 slim row on phone, fuller on desktop) */}
+        <div className="px-3 py-2 lg:px-4 lg:py-3 border-b border-slate-800 bg-slate-950 flex items-center justify-between gap-2 shrink-0">
+          <div className="flex items-center gap-2 min-w-0">
+            <div className="hidden sm:flex w-8 h-8 rounded-xl bg-emerald-500/20 border border-emerald-400/40 items-center justify-center shrink-0">
+              <ScanLine size={16} className="text-emerald-300" />
             </div>
-            <div>
-              <h3 className="text-sm font-bold flex items-center gap-1.5 flex-wrap">
-                <span>Quét thẻ Plickers</span>
-                <div className="inline-flex items-center gap-0.5 bg-amber-400 text-slate-950 rounded-md overflow-hidden">
+            <div className="min-w-0">
+              <div className="flex items-center gap-1.5 flex-wrap">
+                <span className="hidden lg:inline text-sm font-bold">Quét thẻ Plickers</span>
+                <div className="inline-flex items-center gap-0.5 bg-amber-400 text-slate-950 rounded-lg overflow-hidden shrink-0">
                   {onNavigateQuestion && totalQuestions > 1 && (
                     <button
                       onClick={() => onNavigateQuestion(Math.max(0, questionIndex - 1))}
                       disabled={questionIndex <= 0}
-                      className="px-1 py-0.5 hover:bg-amber-300 disabled:opacity-40 cursor-pointer"
+                      className="px-1.5 py-1 hover:bg-amber-300 disabled:opacity-40 cursor-pointer"
                       title="Câu trước"
                     >
-                      <ChevronLeft size={13} />
+                      <ChevronLeft size={14} />
                     </button>
                   )}
-                  <span className="text-[11px] font-black px-1.5 py-0.5">
+                  <span className="text-xs font-black px-2 py-0.5 whitespace-nowrap">
                     Câu {questionIndex + 1}
                     {totalQuestions > 0 ? `/${totalQuestions}` : ''}
                   </span>
@@ -460,51 +492,54 @@ export default function PlickersScannerModal({
                     <button
                       onClick={() => onNavigateQuestion(Math.min(totalQuestions - 1, questionIndex + 1))}
                       disabled={questionIndex >= totalQuestions - 1}
-                      className="px-1 py-0.5 hover:bg-amber-300 disabled:opacity-40 cursor-pointer"
+                      className="px-1.5 py-1 hover:bg-amber-300 disabled:opacity-40 cursor-pointer"
                       title="Câu tiếp theo"
                     >
-                      <ChevronRight size={13} />
+                      <ChevronRight size={14} />
                     </button>
                   )}
                 </div>
                 {isSyncedWithSession && (
-                  <span className="inline-flex items-center gap-1 text-[10px] font-bold bg-emerald-950 border border-emerald-500/70 text-emerald-300 px-2 py-0.5 rounded-md">
+                  <span className="inline-flex items-center gap-1 text-[10px] font-bold bg-emerald-950 border border-emerald-500/70 text-emerald-300 px-1.5 py-0.5 rounded-md shrink-0">
                     <Radio size={10} className="animate-pulse" />
-                    <span>Đồng bộ Laptop</span>
+                    <span className="hidden sm:inline">Đồng bộ Laptop</span>
+                    <span className="sm:hidden">TV</span>
                   </span>
                 )}
-              </h3>
-              <p className="text-[11px] text-slate-400">
+              </div>
+              <p className="hidden lg:block text-[11px] text-slate-400 mt-0.5">
                 {isSyncedWithSession
-                  ? 'Đang tự nhận câu hỏi mới từ Laptop và gửi kết quả trực tiếp về TV'
+                  ? 'Đang đồng bộ câu hỏi & bảng thống kê trực tiếp với Laptop/TV'
                   : 'Lia camera chậm qua cả lớp — thẻ tự động khóa đáp án A/B/C/D theo hướng xoay'}
               </p>
             </div>
           </div>
 
-          <div className="flex items-center gap-2 flex-wrap">
+          <div className="flex items-center gap-1.5 shrink-0">
             <select
               value={selectedClassId}
               onChange={e => handleSelectClass(e.target.value)}
-              className="px-2.5 py-1.5 bg-slate-800 border border-slate-700 rounded-lg text-xs text-white font-semibold"
+              className="px-2 py-1.5 bg-slate-800 border border-slate-700 rounded-lg text-[11px] sm:text-xs text-white font-semibold max-w-[110px] sm:max-w-none"
               title="Chọn lớp để ghép số thẻ với tên học sinh"
             >
-              <option value="">Theo số thẻ (#01..#80)</option>
+              <option value="">Số thẻ</option>
               {classes.map(c => (
                 <option key={c.id} value={c.id}>
-                  Lớp {c.name}
+                  {c.name}
                 </option>
               ))}
             </select>
 
-            <button
-              onClick={() => onOpenPrintModal(selectedClassId || undefined)}
-              className="px-2.5 py-1.5 bg-slate-800 hover:bg-slate-700 border border-slate-700 rounded-lg text-xs font-semibold flex items-center gap-1.5 cursor-pointer"
-              title="In bộ thẻ Plickers cho lớp này"
-            >
-              <Printer size={13} />
-              <span className="hidden sm:inline">In thẻ</span>
-            </button>
+            {!isRemoteMode && (
+              <button
+                onClick={() => onOpenPrintModal(selectedClassId || undefined)}
+                className="hidden sm:flex px-2.5 py-1.5 bg-slate-800 hover:bg-slate-700 border border-slate-700 rounded-lg text-xs font-semibold items-center gap-1.5 cursor-pointer"
+                title="In bộ thẻ Plickers cho lớp này"
+              >
+                <Printer size={13} />
+                <span className="hidden md:inline">In thẻ</span>
+              </button>
+            )}
 
             <button
               onClick={() => setSoundEnabled(v => !v)}
@@ -524,170 +559,238 @@ export default function PlickersScannerModal({
           </div>
         </div>
 
-        {/* Main Content: Camera + Live Chart */}
-        <div className="flex-1 overflow-y-auto grid grid-cols-1 lg:grid-cols-12 min-h-0">
-          {/* Camera Arena */}
-          <div className="lg:col-span-7 bg-black p-3 flex flex-col items-center justify-center relative min-h-[260px]">
-            {photoToast && (
-              <div className="absolute top-5 left-1/2 -translate-x-1/2 z-20 px-3 py-1.5 rounded-lg bg-emerald-600 text-white text-xs font-bold shadow-lg flex items-center gap-1.5">
-                <CheckCircle2 size={14} />
-                <span>{photoToast}</span>
-              </div>
-            )}
-
-            {cameraError ? (
-              <div className="text-center p-6 space-y-3">
-                <p className="text-xs text-rose-300">{cameraError}</p>
-                <button
-                  onClick={() => photoInputRef.current?.click()}
-                  className="px-4 py-2 bg-emerald-600 hover:bg-emerald-500 text-white rounded-xl text-xs font-bold inline-flex items-center gap-2 cursor-pointer"
-                >
-                  <Camera size={15} />
-                  <span>Chụp ảnh lớp để quét</span>
-                </button>
-              </div>
-            ) : (
-              <div className="relative inline-block max-w-full max-h-[66vh] rounded-xl overflow-hidden bg-slate-950">
-                <video
-                  ref={videoRef}
-                  playsInline
-                  autoPlay
-                  muted
-                  className="block max-h-[66vh] max-w-full w-auto h-auto rounded-xl"
-                />
-                {/* Detected card polygons */}
-                {liveDetections.length > 0 && (
-                  <>
-                    <svg
-                      className="absolute inset-0 w-full h-full pointer-events-none"
-                      viewBox="0 0 1 1"
-                      preserveAspectRatio="none"
-                    >
-                      {liveDetections.map(det => {
-                        const color = OPTION_COLORS[det.answer].stroke;
-                        return (
-                          <polygon
-                            key={`${det.cardNumber}_${det.answer}`}
-                            points={det.corners.map(p => `${p.x},${p.y}`).join(' ')}
-                            fill="rgba(16, 185, 129, 0.16)"
-                            stroke={color}
-                            strokeWidth="3"
-                            vectorEffect="non-scaling-stroke"
-                          />
-                        );
-                      })}
-                    </svg>
-                    {liveDetections.map(det => {
-                      const st = slotByCard.get(det.cardNumber);
-                      const label = st ? `${shortName(st.fullName)} • ${det.answer}` : `#${det.cardNumber} • ${det.answer}`;
-                      return (
-                        <div
-                          key={`lbl_${det.cardNumber}`}
-                          className={`absolute -translate-x-1/2 -translate-y-1/2 px-2 py-0.5 rounded-md text-[11px] font-black shadow-lg pointer-events-none whitespace-nowrap border border-white/80 ${OPTION_COLORS[det.answer].badge}`}
-                          style={{ left: `${det.center.x * 100}%`, top: `${det.center.y * 100}%` }}
-                        >
-                          {label}
-                        </div>
-                      );
-                    })}
-                  </>
-                )}
-
-                {/* Live detection counter badge */}
-                <div className="absolute bottom-2.5 left-2.5 px-2.5 py-1 rounded-lg bg-black/75 border border-white/15 text-[11px] font-semibold text-white flex items-center gap-1.5">
-                  <span
-                    className={`w-2 h-2 rounded-full ${
-                      liveDetections.length > 0 ? 'bg-emerald-400 animate-pulse' : 'bg-slate-400'
-                    }`}
-                  />
-                  <span>
-                    {liveDetections.length > 0
-                      ? `Đang thấy ${liveDetections.length} thẻ trong khung`
-                      : 'Đưa camera hướng về các thẻ học sinh đang giơ'}
-                  </span>
+        {/* Main Content */}
+        {showingSyncedRemotePanel ? (
+          /* SIMPLIFIED TV REMOTE CONTROL VIEW (while Laptop/TV displays the Stats Chart) */
+          <div className="flex-1 flex flex-col justify-between p-4 sm:p-6 overflow-y-auto bg-gradient-to-b from-slate-950 via-slate-900 to-slate-950">
+            <div className="max-w-lg w-full mx-auto space-y-5 my-auto">
+              <div className="text-center space-y-2">
+                <div className="w-14 h-14 mx-auto rounded-2xl bg-blue-600/20 border border-blue-500/60 flex items-center justify-center">
+                  <Monitor size={28} className="text-cyan-300" />
                 </div>
-              </div>
-            )}
-
-            {/* Photo scan fallback button */}
-            <div className="mt-3 flex flex-wrap items-center justify-center gap-2">
-              <button
-                onClick={() => photoInputRef.current?.click()}
-                disabled={isScanningPhoto}
-                className="px-3.5 py-1.5 bg-slate-800 hover:bg-slate-700 border border-slate-600 rounded-xl text-xs font-semibold text-slate-100 flex items-center gap-1.5 cursor-pointer disabled:opacity-50"
-              >
-                {isScanningPhoto ? <Loader2 size={14} className="animate-spin" /> : <Camera size={14} />}
-                <span>{isScanningPhoto ? 'Đang quét ảnh...' : 'Chụp ảnh lớp (nét xa 12MP)'}</span>
-              </button>
-            </div>
-          </div>
-
-          {/* Real-Time A/B/C/D Stats + Roster */}
-          <div className="lg:col-span-5 bg-slate-900 border-t lg:border-t-0 lg:border-l border-slate-800 p-4 flex flex-col gap-4 overflow-y-auto">
-            {/* Summary */}
-            <div className="flex items-center justify-between gap-2">
-              <div>
-                <div className="text-[11px] uppercase font-bold text-slate-400">Đã thu thập</div>
-                <div className="text-2xl font-black text-white">
+                <div className="inline-flex items-center gap-1.5 px-3 py-1 rounded-full bg-emerald-950 border border-emerald-500/60 text-emerald-300 text-[11px] font-bold">
+                  <Radio size={12} className="animate-pulse" />
+                  <span>Đang hiện bảng thống kê trên Laptop / TV</span>
+                </div>
+                <div className="text-3xl font-black text-white pt-1">
                   {stats.total}
                   {classSlots.length > 0 && (
-                    <span className="text-sm font-semibold text-slate-400"> / {classSlots.length} HS</span>
+                    <span className="text-lg font-semibold text-slate-400"> / {classSlots.length} HS</span>
                   )}
                 </div>
               </div>
-              <button
-                onClick={() => setRevealCorrect(v => !v)}
-                className={`px-3 py-1.5 rounded-xl text-xs font-bold border flex items-center gap-1.5 cursor-pointer ${
-                  revealCorrect
-                    ? 'bg-emerald-600 border-emerald-500 text-white'
-                    : 'bg-slate-800 border-slate-700 text-slate-200 hover:bg-slate-700'
-                }`}
-              >
-                {revealCorrect ? <EyeOff size={13} /> : <Eye size={13} />}
-                <span>{revealCorrect ? `Đáp án: ${correctLetter || '—'}` : 'Hiện đáp án đúng'}</span>
-              </button>
+
+              {/* Compact 4-card tally for teacher's quick peek */}
+              <div className="grid grid-cols-4 gap-2">
+                {(['A', 'B', 'C', 'D'] as PlickersAnswer[]).map(letter => {
+                  const count = stats.counts[letter];
+                  const pct = stats.total > 0 ? Math.round((count / stats.total) * 100) : 0;
+                  const isRight = isAnswerVisible && correctLetter === letter;
+                  return (
+                    <div
+                      key={letter}
+                      className={`rounded-2xl p-3 border text-center transition ${
+                        isRight
+                          ? 'bg-emerald-950/90 border-emerald-400 ring-2 ring-emerald-400/40'
+                          : 'bg-slate-900 border-slate-700'
+                      }`}
+                    >
+                      <div className={`w-7 h-7 mx-auto rounded-lg flex items-center justify-center text-xs font-black ${
+                        isRight ? 'bg-emerald-500 text-slate-950' : OPTION_COLORS[letter].badge
+                      }`}>
+                        {letter}
+                      </div>
+                      <div className="text-2xl font-black mt-1.5">{count}</div>
+                      <div className="text-[10px] text-slate-400 font-bold">{pct}%</div>
+                    </div>
+                  );
+                })}
+              </div>
+
+              {/* Big thumb-friendly TV control buttons */}
+              <div className="space-y-2.5 pt-1">
+                <div className="grid grid-cols-2 gap-2.5">
+                  <button
+                    onClick={() => onToggleAnswer?.(!isAnswerVisible)}
+                    className={`py-3.5 px-3 rounded-2xl text-xs sm:text-sm font-black flex items-center justify-center gap-2 border transition cursor-pointer ${
+                      isAnswerVisible
+                        ? 'bg-emerald-600 border-emerald-400 text-white shadow-lg shadow-emerald-600/30'
+                        : 'bg-slate-800 border-slate-600 text-slate-100 hover:bg-slate-700'
+                    }`}
+                  >
+                    {isAnswerVisible ? <EyeOff size={17} /> : <Eye size={17} />}
+                    <span>{isAnswerVisible ? 'Ẩn đáp án TV' : 'Hiện đáp án TV'}</span>
+                  </button>
+
+                  <button
+                    onClick={() => onToggleSolution?.(!isSolutionVisible)}
+                    className={`py-3.5 px-3 rounded-2xl text-xs sm:text-sm font-black flex items-center justify-center gap-2 border transition cursor-pointer ${
+                      isSolutionVisible
+                        ? 'bg-indigo-600 border-indigo-400 text-white shadow-lg shadow-indigo-600/30'
+                        : 'bg-slate-800 border-slate-600 text-slate-100 hover:bg-slate-700'
+                    }`}
+                  >
+                    <FileText size={17} />
+                    <span>{isSolutionVisible ? 'Ẩn lời giải TV' : 'Hiện lời giải TV'}</span>
+                  </button>
+                </div>
+
+                {onHideStats && (
+                  <button
+                    onClick={onHideStats}
+                    className="w-full py-3.5 bg-slate-800 hover:bg-slate-700 border border-slate-600 text-white rounded-2xl text-xs sm:text-sm font-bold flex items-center justify-center gap-2 cursor-pointer"
+                  >
+                    <ScanLine size={17} className="text-emerald-400" />
+                    <span>Đóng thống kê &amp; Quét tiếp</span>
+                  </button>
+                )}
+
+                {onNavigateQuestion && totalQuestions > 1 && questionIndex < totalQuestions - 1 && (
+                  <button
+                    onClick={() => onNavigateQuestion(questionIndex + 1)}
+                    className="w-full py-4 bg-blue-600 hover:bg-blue-500 text-white rounded-2xl text-sm font-black flex items-center justify-center gap-2 shadow-lg shadow-blue-600/30 cursor-pointer"
+                  >
+                    <span>Qua câu tiếp theo (Câu {questionIndex + 2})</span>
+                    <ChevronRight size={18} />
+                  </button>
+                )}
+              </div>
             </div>
 
-            {/* A / B / C / D Bars */}
-            <div className="space-y-2.5 bg-slate-950/70 border border-slate-800 rounded-xl p-3.5">
-              {(['A', 'B', 'C', 'D'] as PlickersAnswer[]).map(letter => {
-                const count = stats.counts[letter];
-                const pct = stats.total > 0 ? Math.round((count / stats.total) * 100) : 0;
-                const isRight = revealCorrect && correctLetter === letter;
-                return (
-                  <div key={letter} className="space-y-1">
-                    <div className="flex items-center justify-between text-xs font-bold">
-                      <span className="flex items-center gap-1.5">
-                        <span className={`w-6 h-6 rounded-md flex items-center justify-center text-xs font-black ${OPTION_COLORS[letter].badge}`}>
-                          {letter}
-                        </span>
-                        {isRight && (
-                          <span className="text-[10px] text-emerald-400 font-bold">✓ Đúng</span>
-                        )}
-                      </span>
-                      <span className="text-slate-200">
-                        {count} HS <span className="text-slate-400 font-normal">({pct}%)</span>
-                      </span>
-                    </div>
-                    <div className="h-3 bg-slate-800 rounded-full overflow-hidden">
-                      <div
-                        className={`h-full transition-all duration-300 ${
-                          isRight ? 'bg-emerald-500' : OPTION_COLORS[letter].bar
-                        }`}
-                        style={{ width: `${pct}%` }}
-                      />
-                    </div>
+            <div className="pt-4 text-center text-[11px] text-slate-500">
+              {correctLetter && !isAnswerVisible && (
+                <span>Đáp án đúng (chỉ mình thầy/cô thấy): <strong className="text-slate-300">{correctLetter}</strong></span>
+              )}
+            </div>
+          </div>
+        ) : (
+          <div className="flex-1 overflow-y-auto lg:overflow-hidden flex flex-col lg:grid lg:grid-cols-12 min-h-0">
+            {/* Camera Arena */}
+            <div className="lg:col-span-7 bg-black p-2 sm:p-3 flex flex-col items-center justify-center relative flex-1 min-h-[280px] lg:min-h-0">
+              {photoToast && (
+                <div className="absolute top-3 left-1/2 -translate-x-1/2 z-20 px-3 py-1.5 rounded-lg bg-emerald-600 text-white text-xs font-bold shadow-lg flex items-center gap-1.5 whitespace-nowrap">
+                  <CheckCircle2 size={14} />
+                  <span>{photoToast}</span>
+                </div>
+              )}
+
+              {cameraError ? (
+                <div className="text-center p-6 space-y-3">
+                  <p className="text-xs text-rose-300">{cameraError}</p>
+                  <button
+                    onClick={() => photoInputRef.current?.click()}
+                    className="px-4 py-2.5 bg-emerald-600 hover:bg-emerald-500 text-white rounded-xl text-xs font-bold inline-flex items-center gap-2 cursor-pointer"
+                  >
+                    <Camera size={15} />
+                    <span>Chụp ảnh lớp để quét</span>
+                  </button>
+                </div>
+              ) : (
+                <div className="relative inline-block max-w-full max-h-[58vh] lg:max-h-[68vh] rounded-xl overflow-hidden bg-slate-950">
+                  <video
+                    ref={videoRef}
+                    playsInline
+                    autoPlay
+                    muted
+                    className="block max-h-[58vh] lg:max-h-[68vh] max-w-full w-auto h-auto rounded-xl"
+                  />
+                  {/* Detected card polygons */}
+                  {liveDetections.length > 0 && (
+                    <>
+                      <svg
+                        className="absolute inset-0 w-full h-full pointer-events-none"
+                        viewBox="0 0 1 1"
+                        preserveAspectRatio="none"
+                      >
+                        {liveDetections.map(det => {
+                          const color = OPTION_COLORS[det.answer].stroke;
+                          return (
+                            <polygon
+                              key={`${det.cardNumber}_${det.answer}`}
+                              points={det.corners.map(p => `${p.x},${p.y}`).join(' ')}
+                              fill="rgba(16, 185, 129, 0.16)"
+                              stroke={color}
+                              strokeWidth="3"
+                              vectorEffect="non-scaling-stroke"
+                            />
+                          );
+                        })}
+                      </svg>
+                      {liveDetections.map(det => {
+                        const st = slotByCard.get(det.cardNumber);
+                        const label = st ? `${shortName(st.fullName)} • ${det.answer}` : `#${det.cardNumber} • ${det.answer}`;
+                        return (
+                          <div
+                            key={`lbl_${det.cardNumber}`}
+                            className={`absolute -translate-x-1/2 -translate-y-1/2 px-2 py-0.5 rounded-md text-[11px] font-black shadow-lg pointer-events-none whitespace-nowrap border border-white/80 ${OPTION_COLORS[det.answer].badge}`}
+                            style={{ left: `${det.center.x * 100}%`, top: `${det.center.y * 100}%` }}
+                          >
+                            {label}
+                          </div>
+                        );
+                      })}
+                    </>
+                  )}
+
+                  {/* Top-left compact tally overlay on phones */}
+                  <div className="lg:hidden absolute top-2 left-2 px-2.5 py-1 rounded-lg bg-black/75 border border-white/15 text-xs font-black text-white">
+                    {stats.total}
+                    {classSlots.length > 0 && <span className="text-slate-300 font-semibold">/{classSlots.length} HS</span>}
                   </div>
-                );
-              })}
+
+                  {/* Live detection counter badge */}
+                  <div className="absolute bottom-2 left-2 px-2.5 py-1 rounded-lg bg-black/75 border border-white/15 text-[11px] font-semibold text-white flex items-center gap-1.5">
+                    <span
+                      className={`w-2 h-2 rounded-full ${
+                        liveDetections.length > 0 ? 'bg-emerald-400 animate-pulse' : 'bg-slate-400'
+                      }`}
+                    />
+                    <span>
+                      {liveDetections.length > 0
+                        ? `Đang thấy ${liveDetections.length} thẻ`
+                        : 'Đưa camera về phía lớp'}
+                    </span>
+                  </div>
+                </div>
+              )}
+
+              {/* Desktop photo scan fallback */}
+              <div className="hidden lg:flex mt-3 items-center justify-center gap-2">
+                <button
+                  onClick={() => photoInputRef.current?.click()}
+                  disabled={isScanningPhoto}
+                  className="px-3.5 py-1.5 bg-slate-800 hover:bg-slate-700 border border-slate-600 rounded-xl text-xs font-semibold text-slate-100 flex items-center gap-1.5 cursor-pointer disabled:opacity-50"
+                >
+                  {isScanningPhoto ? <Loader2 size={14} className="animate-spin" /> : <Camera size={14} />}
+                  <span>{isScanningPhoto ? 'Đang quét ảnh...' : 'Chụp ảnh lớp (nét xa 12MP)'}</span>
+                </button>
+              </div>
             </div>
 
-            {/* Student Roster Chips */}
-            <div className="flex-1 min-h-[120px] flex flex-col gap-2">
-              <div className="flex items-center justify-between text-[11px] text-slate-400">
-                <span className="font-bold uppercase">
-                  {classSlots.length > 0 ? 'Danh sách thẻ lớp (bấm để đổi tay)' : 'Thẻ đã quét'}
-                </span>
+            {/* PHONE: Simple compact tally strip + optional expandable roster */}
+            <div className="lg:hidden bg-slate-900 border-t border-slate-800 px-3 py-2.5 space-y-2 shrink-0">
+              <div className="grid grid-cols-4 gap-1.5">
+                {(['A', 'B', 'C', 'D'] as PlickersAnswer[]).map(letter => (
+                  <div
+                    key={letter}
+                    className="bg-slate-950 border border-slate-800 rounded-xl px-2 py-1.5 flex items-center justify-between"
+                  >
+                    <span className={`w-5 h-5 rounded flex items-center justify-center text-[10px] font-black ${OPTION_COLORS[letter].badge}`}>
+                      {letter}
+                    </span>
+                    <span className="text-sm font-black text-white">{stats.counts[letter]}</span>
+                  </div>
+                ))}
+              </div>
+
+              <div className="flex items-center justify-between gap-2 text-[11px]">
+                <button
+                  onClick={() => setShowMobileRoster(v => !v)}
+                  className="text-slate-300 hover:text-white font-semibold flex items-center gap-1 cursor-pointer"
+                >
+                  {showMobileRoster ? <ChevronUp size={14} /> : <ChevronDown size={14} />}
+                  <span>{showMobileRoster ? 'Ẩn danh sách' : `Danh sách thẻ (${rosterNumbers.length})`}</span>
+                </button>
                 {stats.total > 0 && (
                   <button
                     onClick={handleClearCurrent}
@@ -699,40 +802,23 @@ export default function PlickersScannerModal({
                 )}
               </div>
 
-              {rosterNumbers.length === 0 ? (
-                <div className="text-xs text-slate-500 bg-slate-950/50 border border-dashed border-slate-800 rounded-xl p-4 text-center">
-                  Chưa có thẻ nào được quét. Khi thẻ xuất hiện trong camera, kết quả sẽ hiện ngay ở đây.
-                </div>
-              ) : (
-                <div className="grid grid-cols-2 sm:grid-cols-3 lg:grid-cols-2 gap-1.5 max-h-[240px] overflow-y-auto pr-1">
+              {showMobileRoster && rosterNumbers.length > 0 && (
+                <div className="grid grid-cols-2 sm:grid-cols-3 gap-1.5 max-h-[160px] overflow-y-auto pr-0.5 pt-1">
                   {rosterNumbers.map(cardNum => {
                     const st = slotByCard.get(cardNum);
                     const ans = scannedMap[cardNum];
-                    const isRight = Boolean(revealCorrect && ans && correctLetter === ans);
-                    const isWrong = Boolean(revealCorrect && ans && correctLetter && correctLetter !== ans);
                     return (
                       <button
                         key={cardNum}
                         onClick={() => handleManualCycle(cardNum)}
-                        className={`px-2 py-1.5 rounded-lg border text-left text-[11px] flex items-center justify-between gap-1 transition cursor-pointer ${
-                          isRight
-                            ? 'bg-emerald-950/80 border-emerald-500 text-emerald-100'
-                            : isWrong
-                              ? 'bg-rose-950/60 border-rose-700 text-rose-100'
-                              : ans
-                                ? 'bg-slate-800 border-slate-600 text-white'
-                                : 'bg-slate-950/60 border-slate-800 text-slate-500 hover:border-slate-600'
+                        className={`px-2 py-1.5 rounded-lg border text-left text-[11px] flex items-center justify-between gap-1 cursor-pointer ${
+                          ans ? 'bg-slate-800 border-slate-600 text-white' : 'bg-slate-950/60 border-slate-800 text-slate-500'
                         }`}
-                        title="Bấm để nhập/đổi đáp án thủ công nếu thẻ bị che"
                       >
                         <span className="truncate font-semibold">
                           #{String(cardNum).padStart(2, '0')} {st ? shortName(st.fullName) : ''}
                         </span>
-                        <span
-                          className={`px-1.5 py-0.5 rounded text-[10px] font-black shrink-0 ${
-                            ans ? OPTION_COLORS[ans].badge : 'bg-slate-800 text-slate-500'
-                          }`}
-                        >
+                        <span className={`px-1.5 py-0.5 rounded text-[10px] font-black shrink-0 ${ans ? OPTION_COLORS[ans].badge : 'bg-slate-800 text-slate-500'}`}>
                           {ans || '—'}
                         </span>
                       </button>
@@ -742,24 +828,174 @@ export default function PlickersScannerModal({
               )}
             </div>
 
-            {/* Footer actions */}
-            <div className="flex items-center gap-2 pt-2 border-t border-slate-800 shrink-0">
+            {/* DESKTOP: Full Real-Time A/B/C/D Stats + Roster */}
+            <div className="hidden lg:flex lg:col-span-5 bg-slate-900 border-l border-slate-800 p-4 flex-col gap-4 overflow-y-auto">
+              {/* Summary */}
+              <div className="flex items-center justify-between gap-2">
+                <div>
+                  <div className="text-[11px] uppercase font-bold text-slate-400">Đã thu thập</div>
+                  <div className="text-2xl font-black text-white">
+                    {stats.total}
+                    {classSlots.length > 0 && (
+                      <span className="text-sm font-semibold text-slate-400"> / {classSlots.length} HS</span>
+                    )}
+                  </div>
+                </div>
+                <button
+                  onClick={() => setRevealCorrect(v => !v)}
+                  className={`px-3 py-1.5 rounded-xl text-xs font-bold border flex items-center gap-1.5 cursor-pointer ${
+                    revealCorrect
+                      ? 'bg-emerald-600 border-emerald-500 text-white'
+                      : 'bg-slate-800 border-slate-700 text-slate-200 hover:bg-slate-700'
+                  }`}
+                >
+                  {revealCorrect ? <EyeOff size={13} /> : <Eye size={13} />}
+                  <span>{revealCorrect ? `Đáp án: ${correctLetter || '—'}` : 'Hiện đáp án đúng'}</span>
+                </button>
+              </div>
+
+              {/* A / B / C / D Bars */}
+              <div className="space-y-2.5 bg-slate-950/70 border border-slate-800 rounded-xl p-3.5">
+                {(['A', 'B', 'C', 'D'] as PlickersAnswer[]).map(letter => {
+                  const count = stats.counts[letter];
+                  const pct = stats.total > 0 ? Math.round((count / stats.total) * 100) : 0;
+                  const isRight = revealCorrect && correctLetter === letter;
+                  return (
+                    <div key={letter} className="space-y-1">
+                      <div className="flex items-center justify-between text-xs font-bold">
+                        <span className="flex items-center gap-1.5">
+                          <span className={`w-6 h-6 rounded-md flex items-center justify-center text-xs font-black ${OPTION_COLORS[letter].badge}`}>
+                            {letter}
+                          </span>
+                          {isRight && (
+                            <span className="text-[10px] text-emerald-400 font-bold">✓ Đúng</span>
+                          )}
+                        </span>
+                        <span className="text-slate-200">
+                          {count} HS <span className="text-slate-400 font-normal">({pct}%)</span>
+                        </span>
+                      </div>
+                      <div className="h-3 bg-slate-800 rounded-full overflow-hidden">
+                        <div
+                          className={`h-full transition-all duration-300 ${
+                            isRight ? 'bg-emerald-500' : OPTION_COLORS[letter].bar
+                          }`}
+                          style={{ width: `${pct}%` }}
+                        />
+                      </div>
+                    </div>
+                  );
+                })}
+              </div>
+
+              {/* Student Roster Chips */}
+              <div className="flex-1 min-h-[120px] flex flex-col gap-2">
+                <div className="flex items-center justify-between text-[11px] text-slate-400">
+                  <span className="font-bold uppercase">
+                    {classSlots.length > 0 ? 'Danh sách thẻ lớp (bấm để đổi tay)' : 'Thẻ đã quét'}
+                  </span>
+                  {stats.total > 0 && (
+                    <button
+                      onClick={handleClearCurrent}
+                      className="text-rose-400 hover:text-rose-300 font-semibold flex items-center gap-1 cursor-pointer"
+                    >
+                      <RotateCcw size={11} />
+                      <span>Xóa về 0</span>
+                    </button>
+                  )}
+                </div>
+
+                {rosterNumbers.length === 0 ? (
+                  <div className="text-xs text-slate-500 bg-slate-950/50 border border-dashed border-slate-800 rounded-xl p-4 text-center">
+                    Chưa có thẻ nào được quét. Khi thẻ xuất hiện trong camera, kết quả sẽ hiện ngay ở đây.
+                  </div>
+                ) : (
+                  <div className="grid grid-cols-2 gap-1.5 max-h-[240px] overflow-y-auto pr-1">
+                    {rosterNumbers.map(cardNum => {
+                      const st = slotByCard.get(cardNum);
+                      const ans = scannedMap[cardNum];
+                      const isRight = Boolean(revealCorrect && ans && correctLetter === ans);
+                      const isWrong = Boolean(revealCorrect && ans && correctLetter && correctLetter !== ans);
+                      return (
+                        <button
+                          key={cardNum}
+                          onClick={() => handleManualCycle(cardNum)}
+                          className={`px-2 py-1.5 rounded-lg border text-left text-[11px] flex items-center justify-between gap-1 transition cursor-pointer ${
+                            isRight
+                              ? 'bg-emerald-950/80 border-emerald-500 text-emerald-100'
+                              : isWrong
+                                ? 'bg-rose-950/60 border-rose-700 text-rose-100'
+                                : ans
+                                  ? 'bg-slate-800 border-slate-600 text-white'
+                                  : 'bg-slate-950/60 border-slate-800 text-slate-500 hover:border-slate-600'
+                          }`}
+                          title="Bấm để nhập/đổi đáp án thủ công nếu thẻ bị che"
+                        >
+                          <span className="truncate font-semibold">
+                            #{String(cardNum).padStart(2, '0')} {st ? shortName(st.fullName) : ''}
+                          </span>
+                          <span
+                            className={`px-1.5 py-0.5 rounded text-[10px] font-black shrink-0 ${
+                              ans ? OPTION_COLORS[ans].badge : 'bg-slate-800 text-slate-500'
+                            }`}
+                          >
+                            {ans || '—'}
+                          </span>
+                        </button>
+                      );
+                    })}
+                  </div>
+                )}
+              </div>
+
+              {/* Desktop Footer actions */}
+              <div className="flex items-center gap-2 pt-2 border-t border-slate-800 shrink-0">
+                <button
+                  onClick={handlePrimaryStatsAction}
+                  className="flex-1 py-2.5 bg-blue-600 hover:bg-blue-500 text-white rounded-xl text-xs font-bold flex items-center justify-center gap-1.5 cursor-pointer"
+                >
+                  <BarChart2 size={14} />
+                  <span>
+                    {isSyncedWithSession
+                      ? `Chốt & Hiện thống kê TV (${stats.total})`
+                      : `Xem biểu đồ chi tiết (${stats.total})`}
+                  </span>
+                </button>
+                <button
+                  onClick={onClose}
+                  className="px-4 py-2.5 bg-slate-800 hover:bg-slate-700 text-slate-200 rounded-xl text-xs font-semibold cursor-pointer"
+                >
+                  Xong
+                </button>
+              </div>
+            </div>
+
+            {/* PHONE: Sticky thumb-friendly bottom bar */}
+            <div className="lg:hidden px-3 py-2.5 bg-slate-950 border-t border-slate-800 flex items-center gap-2 shrink-0">
               <button
-                onClick={onOpenStatsModal}
-                className="flex-1 py-2.5 bg-blue-600 hover:bg-blue-500 text-white rounded-xl text-xs font-bold flex items-center justify-center gap-1.5 cursor-pointer"
+                onClick={() => photoInputRef.current?.click()}
+                disabled={isScanningPhoto}
+                className="px-3 py-3 bg-slate-800 hover:bg-slate-700 border border-slate-700 rounded-xl text-xs font-bold text-slate-100 flex items-center gap-1.5 cursor-pointer disabled:opacity-50 shrink-0"
+                title="Chụp ảnh lớp nét xa 12MP"
               >
-                <BarChart2 size={14} />
-                <span>Xem biểu đồ chi tiết ({stats.total})</span>
+                {isScanningPhoto ? <Loader2 size={15} className="animate-spin" /> : <Camera size={15} />}
+                <span>12MP</span>
               </button>
+
               <button
-                onClick={onClose}
-                className="px-4 py-2.5 bg-slate-800 hover:bg-slate-700 text-slate-200 rounded-xl text-xs font-semibold cursor-pointer"
+                onClick={handlePrimaryStatsAction}
+                className="flex-1 py-3 bg-blue-600 hover:bg-blue-500 text-white rounded-xl text-xs sm:text-sm font-black flex items-center justify-center gap-1.5 shadow-lg shadow-blue-600/30 cursor-pointer"
               >
-                Xong
+                {isSyncedWithSession ? <Lock size={15} /> : <BarChart2 size={15} />}
+                <span>
+                  {isSyncedWithSession
+                    ? `Chốt & Hiện thống kê TV (${stats.total})`
+                    : `Chốt & Xem thống kê (${stats.total})`}
+                </span>
               </button>
             </div>
           </div>
-        </div>
+        )}
       </div>
     </div>
   );
