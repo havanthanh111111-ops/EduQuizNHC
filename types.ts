@@ -218,6 +218,7 @@ export interface LiveReviewSession {
   isQuestionLocked: boolean;
   showAnswer: boolean;
   showSolution: boolean;
+  showStats?: boolean;
   teacherNote?: string;
   allowPracticeRetry?: boolean;
   createdAt: string;
