@@ -448,6 +448,7 @@ export async function activateLiveReviewQuestion(
     isQuestionLocked: false,
     showAnswer: false,
     showSolution: false,
+    showStats: false,
     updatedAt: new Date().toISOString()
   };
 
@@ -509,6 +510,26 @@ export async function toggleLiveReviewSolution(session: LiveReviewSession, show:
   const updated: LiveReviewSession = {
     ...session,
     showSolution: show,
+    updatedAt: new Date().toISOString()
+  };
+
+  await saveLiveReviewSession(updated);
+  return updated;
+}
+
+/**
+ * Bật/tắt bảng thống kê kết quả đồng bộ giữa Điện thoại và Laptop/TV (hỗ trợ chốt khóa luôn)
+ */
+export async function toggleLiveReviewStats(
+  session: LiveReviewSession,
+  show: boolean,
+  options?: { lock?: boolean; showAnswer?: boolean }
+): Promise<LiveReviewSession> {
+  const updated: LiveReviewSession = {
+    ...session,
+    showStats: show,
+    ...(options?.lock ? { isQuestionLocked: true } : {}),
+    ...(options?.showAnswer !== undefined ? { showAnswer: options.showAnswer } : {}),
     updatedAt: new Date().toISOString()
   };
 
